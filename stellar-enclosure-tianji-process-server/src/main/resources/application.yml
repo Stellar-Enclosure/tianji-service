@@ -5,7 +5,7 @@ spring:
     exclude:
       - org.redisson.spring.starter.RedissonAutoConfigurationV4
   main:
-    web-application-type: none
+    web-application-type: ${SPRING_MAIN_WEB_APPLICATION_TYPE:none}
   sql:
     init:
       mode: never
@@ -127,3 +127,29 @@ stellar:
         lag-metrics-enabled: false
       agent-bridge:
         enabled: false
+
+management:
+  tracing:
+    sampling:
+      probability: ${MANAGEMENT_TRACING_SAMPLING_PROBABILITY:0.1}
+    export:
+      otlp:
+        enabled: ${MANAGEMENT_TRACING_EXPORT_OTLP_ENABLED:true}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318}/v1/traces}
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  server:
+    port: ${MANAGEMENT_SERVER_PORT:9090}
+    ssl:
+      enabled: false
+
+logging:
+  structured:
+    format:
+      console: ${LOGGING_STRUCTURED_FORMAT_CONSOLE:logstash}

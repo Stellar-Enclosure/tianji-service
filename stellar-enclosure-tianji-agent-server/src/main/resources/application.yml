@@ -6,7 +6,7 @@ spring:
       - org.redisson.spring.starter.RedissonAutoConfigurationV4
       - top.egon.cola.component.rpc.tianshu.autoconfigure.DdcRpcAutoConfiguration
   main:
-    web-application-type: none
+    web-application-type: ${SPRING_MAIN_WEB_APPLICATION_TYPE:none}
   flyway:
     enabled: false
   sql:
@@ -135,3 +135,29 @@ stellar:
           enabled: false
         tianshu:
           enabled: false
+
+management:
+  tracing:
+    sampling:
+      probability: ${MANAGEMENT_TRACING_SAMPLING_PROBABILITY:0.1}
+    export:
+      otlp:
+        enabled: ${MANAGEMENT_TRACING_EXPORT_OTLP_ENABLED:true}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318}/v1/traces}
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  server:
+    port: ${MANAGEMENT_SERVER_PORT:9090}
+    ssl:
+      enabled: false
+
+logging:
+  structured:
+    format:
+      console: ${LOGGING_STRUCTURED_FORMAT_CONSOLE:logstash}

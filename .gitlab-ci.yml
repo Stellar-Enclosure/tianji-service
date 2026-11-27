@@ -1,0 +1,63 @@
+include:
+  - project: stellar-enclosure/ci-templates
+    ref: "16fb6436be62fc3956cf003a46f284d9f750447a"
+    file: /templates/java-service.yml
+
+variables:
+  STELLAR_CI_TEMPLATE_REF: "16fb6436be62fc3956cf003a46f284d9f750447a"
+  STELLAR_MAVEN_SKIP_TESTS: "true"
+  MAVEN_ARGS: "-Ppermission-producer -Dpermission.commit=$CI_COMMIT_SHA -Dpermission.buildId=gitlab-$CI_PIPELINE_ID"
+
+verify-build:
+  rules:
+    - when: never
+
+build-image:
+  rules:
+    - when: never
+
+verify-build-tianji-agent-server:
+  extends: verify-build
+  rules:
+    - if: '$CI_COMMIT_REF_PROTECTED == "true" && ($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "dev")'
+  variables:
+    STELLAR_IMAGE: tianji-agent-server
+    STELLAR_MAVEN_MODULES: ":stellar-enclosure-tianji-agent-server"
+    STELLAR_JAR_PATH: stellar-enclosure-tianji-agent-server/target/stellar-enclosure-tianji-agent-server-exec.jar
+    STELLAR_DOCKERFILE: stellar-enclosure-tianji-agent-server/Dockerfile
+    STELLAR_GENERATE_WORKER_PROBE: "false"
+
+build-image-tianji-agent-server:
+  extends: build-image
+  rules:
+    - if: '$CI_COMMIT_REF_PROTECTED == "true" && ($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "dev")'
+  needs: [stellar-ci-files, verify-build-tianji-agent-server]
+  variables:
+    STELLAR_IMAGE: tianji-agent-server
+    STELLAR_MAVEN_MODULES: ":stellar-enclosure-tianji-agent-server"
+    STELLAR_JAR_PATH: stellar-enclosure-tianji-agent-server/target/stellar-enclosure-tianji-agent-server-exec.jar
+    STELLAR_DOCKERFILE: stellar-enclosure-tianji-agent-server/Dockerfile
+    STELLAR_GENERATE_WORKER_PROBE: "false"
+
+verify-build-tianji-process-server:
+  extends: verify-build
+  rules:
+    - if: '$CI_COMMIT_REF_PROTECTED == "true" && ($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "dev")'
+  variables:
+    STELLAR_IMAGE: tianji-process-server
+    STELLAR_MAVEN_MODULES: ":stellar-enclosure-tianji-process-server"
+    STELLAR_JAR_PATH: stellar-enclosure-tianji-process-server/target/stellar-enclosure-tianji-process-server-exec.jar
+    STELLAR_DOCKERFILE: stellar-enclosure-tianji-process-server/Dockerfile
+    STELLAR_GENERATE_WORKER_PROBE: "false"
+
+build-image-tianji-process-server:
+  extends: build-image
+  rules:
+    - if: '$CI_COMMIT_REF_PROTECTED == "true" && ($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "dev")'
+  needs: [stellar-ci-files, verify-build-tianji-process-server]
+  variables:
+    STELLAR_IMAGE: tianji-process-server
+    STELLAR_MAVEN_MODULES: ":stellar-enclosure-tianji-process-server"
+    STELLAR_JAR_PATH: stellar-enclosure-tianji-process-server/target/stellar-enclosure-tianji-process-server-exec.jar
+    STELLAR_DOCKERFILE: stellar-enclosure-tianji-process-server/Dockerfile
+    STELLAR_GENERATE_WORKER_PROBE: "false"
