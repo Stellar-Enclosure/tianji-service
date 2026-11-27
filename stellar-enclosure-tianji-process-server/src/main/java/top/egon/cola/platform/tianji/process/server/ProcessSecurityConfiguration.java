@@ -81,6 +81,7 @@ import top.egon.cola.platform.tianji.process.server.execution.ProcessControlServ
 import top.egon.cola.platform.tianji.process.server.execution.ProcessCancellationReceiptStore;
 import top.egon.cola.platform.tianji.process.server.execution.ProcessCommandReceiptStore;
 import top.egon.cola.platform.tianji.process.server.api.ProcessEventController;
+import top.egon.cola.platform.tianji.process.server.api.ProcessCurrentPermissionController;
 import top.egon.cola.platform.tianji.process.server.event.ProcessEventApplicationService;
 import top.egon.cola.platform.tianji.process.server.event.ProcessEventInboxStore;
 import top.egon.cola.platform.tianji.process.server.event.ProcessEventSchedule;
@@ -259,6 +260,8 @@ public class ProcessSecurityConfiguration {
             ObjectProvider<Rbac3BearerAuthenticationFilter> authorizationFilters,
             ObjectProvider<PermissionExecutionGuard> policies) throws Exception {
         boolean enabled = environment.getProperty("stellar.tianji.process.api.enabled", Boolean.class, false);
+        boolean permissionViewEnabled = enabled
+                && environment.getProperty("egon.cola.platform.tianquan.jianshen.enabled", Boolean.class, false);
         boolean startReceiptReadEnabled = environment.getProperty(
                 "stellar.tianji.process.api.start-receipt-read-enabled", Boolean.class, false);
         boolean workerEnabled = environment.getProperty("stellar.tianji.process.worker.enabled", Boolean.class, false);
@@ -287,6 +290,9 @@ public class ProcessSecurityConfiguration {
                 .requestCache(cache -> cache.disable())
                 .authorizeHttpRequests(authorize -> {
                     authorize.requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/prometheus").permitAll();
+                    if (permissionViewEnabled) {
+                        authorize.requestMatchers(HttpMethod.GET, ProcessCurrentPermissionController.PATH).authenticated();
+                    }
                     if (enabled) authorize.requestMatchers("/api/tianji/v1/process-releases", "/api/tianji/v1/process-releases/**",
                             "/api/tianji/v1/process-instances", "/api/tianji/v1/process-instances/**",
                             "/api/tianji/v1/decisions", "/api/tianji/v1/decisions/**").authenticated();

@@ -5,6 +5,8 @@ import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.P
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.PermissionMessage;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.PermissionReferences;
 
+@PermissionMessage(pageCode = "tianji.process.permissions", key = "api.authorization.current", defaultLocale = "en-US",
+        defaults = @LocalizedText(locale = "en-US", text = "Read current Process permissions"))
 @PermissionDefinition(code = TianjiProcessPermissions.RELEASE_PUBLISH, meaning = "Publish a tenant-scoped process release",
         labelPage = "tianji.process.permissions", labelKey = "permission.release.publish")
 @PermissionDefinition(code = TianjiProcessPermissions.RELEASE_READ, meaning = "Read a tenant-scoped process release",
@@ -191,6 +193,7 @@ import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.P
 @PermissionMessage(pageCode = "tianji.process.permissions", key = "api.case.actPlanItem", defaultLocale = "en-US",
         defaults = @LocalizedText(locale = "en-US", text = "Act on a governed Case plan item"))
 public final class TianjiProcessPermissions {
+    public static final String CURRENT_AUTH_API = "tianji.api.process.authorization.current";
     public static final String CASE_START = "TIANJI_CASE_START";
     public static final String CASE_READ = "TIANJI_CASE_READ";
     public static final String CASE_PLAN_ITEM_ACT = "TIANJI_CASE_PLAN_ITEM_ACT";
