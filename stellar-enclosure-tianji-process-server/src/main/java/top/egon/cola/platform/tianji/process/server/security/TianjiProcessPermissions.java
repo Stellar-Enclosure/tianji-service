@@ -3,6 +3,7 @@ package top.egon.cola.platform.tianji.process.server.security;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.LocalizedText;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.PermissionDefinition;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.PermissionMessage;
+import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.PermissionReferences;
 
 @PermissionDefinition(code = TianjiProcessPermissions.RELEASE_PUBLISH, meaning = "Publish a tenant-scoped process release",
         labelPage = "tianji.process.permissions", labelKey = "permission.release.publish")
@@ -44,8 +45,7 @@ import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.P
         labelPage = "tianji.process.permissions", labelKey = "permission.worker.acquire")
 @PermissionDefinition(code = TianjiProcessPermissions.WORKER_REPORT, meaning = "Report a worker task outcome",
         labelPage = "tianji.process.permissions", labelKey = "permission.worker.report")
-@PermissionDefinition(code = TianjiProcessPermissions.AGENT_RESULT_RECEIVE, meaning = "Receive an authorized Agent terminal reference",
-        labelPage = "tianji.process.permissions", labelKey = "permission.agent.result.receive")
+@PermissionReferences(TianjiProcessPermissions.AGENT_RESULT_RECEIVE)
 @PermissionMessage(pageCode = "tianji.process.permissions", key = "permission.release.publish", defaultLocale = "en-US",
         defaults = @LocalizedText(locale = "en-US", text = "Publish process releases"))
 @PermissionMessage(pageCode = "tianji.process.permissions", key = "permission.release.read", defaultLocale = "en-US",
@@ -134,8 +134,6 @@ import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.P
         defaults = @LocalizedText(locale = "en-US", text = "Complete a worker task"))
 @PermissionMessage(pageCode = "tianji.process.permissions", key = "api.worker.fail", defaultLocale = "en-US",
         defaults = @LocalizedText(locale = "en-US", text = "Report a worker task failure"))
-@PermissionMessage(pageCode = "tianji.process.permissions", key = "permission.agent.result.receive", defaultLocale = "en-US",
-        defaults = @LocalizedText(locale = "en-US", text = "Receive Agent results"))
 @PermissionMessage(pageCode = "tianji.process.permissions", key = "api.agent.result.receive", defaultLocale = "en-US",
         defaults = @LocalizedText(locale = "en-US", text = "Receive an Agent result reference"))
 @PermissionDefinition(code = TianjiProcessPermissions.TASK_READ, meaning = "Read governed human tasks",

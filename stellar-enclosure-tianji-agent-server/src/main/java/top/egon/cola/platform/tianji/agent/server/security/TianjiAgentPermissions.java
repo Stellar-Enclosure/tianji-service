@@ -7,6 +7,10 @@ import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.P
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.PermissionMessage;
 
 /** Resource identities and permission meanings owned by the Tianji Agent server. */
+@PermissionDefinition(code = TianjiAgentPermissions.RESULT_RECEIVE, meaning = "Receive an authorized Agent terminal reference",
+        labelPage = "tianji.permissions", labelKey = "permission.agent.result.receive")
+@PermissionMessage(pageCode = "tianji.permissions", key = "permission.agent.result.receive", defaultLocale = "en-US",
+        defaults = @LocalizedText(locale = "en-US", text = "Receive Agent results"))
 @PermissionDefinition(code = TianjiAgentPermissions.START, meaning = "Start a tenant-scoped Agent run",
         labelPage = "tianji.permissions", labelKey = "permission.agent.start")
 @PermissionDefinition(code = TianjiAgentPermissions.READ, meaning = "Read owned Agent runs and events",
@@ -138,6 +142,7 @@ public final class TianjiAgentPermissions {
     public static final String MEMORY_CORRECT_API = "tianji.api.memory.correct";
     public static final String MEMORY_FORGET_API = "tianji.api.memory.forget";
 
+    public static final String RESULT_RECEIVE = "TIANJI_AGENT_RESULT_RECEIVE";
     public static final String START = "TIANJI_AGENT_START";
     public static final String READ = "TIANJI_AGENT_READ";
     public static final String CANCEL = "TIANJI_AGENT_CANCEL";

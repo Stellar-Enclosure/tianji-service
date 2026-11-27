@@ -117,6 +117,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** Real identity filters and Jianshen guard with controlled verifier and authorization responses. */
 class ProcessPermissionIntegrationTest {
+    @Test
+    void result_receive_permission_has_one_source_owner_and_process_retains_a_reference() {
+        var owned = top.egon.cola.platform.tianji.agent.server.security.TianjiAgentPermissions.class
+                .getAnnotationsByType(top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.PermissionDefinition.class);
+        assertEquals(1, java.util.Arrays.stream(owned)
+                .filter(definition -> TianjiProcessPermissions.AGENT_RESULT_RECEIVE.equals(definition.code())).count());
+        var processOwned = TianjiProcessPermissions.class.getAnnotationsByType(
+                top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.PermissionDefinition.class);
+        assertEquals(0, java.util.Arrays.stream(processOwned)
+                .filter(definition -> TianjiProcessPermissions.AGENT_RESULT_RECEIVE.equals(definition.code())).count());
+        assertEquals(List.of(TianjiProcessPermissions.AGENT_RESULT_RECEIVE), List.of(TianjiProcessPermissions.class
+                .getAnnotation(top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.PermissionReferences.class).value()));
+    }
+
     private static final Instant NOW = Instant.now();
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
     private static final String DIGEST = "a".repeat(64);

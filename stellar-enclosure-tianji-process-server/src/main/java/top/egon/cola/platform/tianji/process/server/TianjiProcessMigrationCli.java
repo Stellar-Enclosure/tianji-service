@@ -27,8 +27,15 @@ public class TianjiProcessMigrationCli {
         config.setMaximumPoolSize(2);
         config.setMinimumIdle(0);
         try (var source = new HikariDataSource(config)) {
+            // Native platform SQL has no Flowable-table dependency and must own a V1-first history.
+            var platform = Flyway.configure().dataSource(source).schemas("tianji_process").defaultSchema("tianji_process")
+                    .createSchemas(false).table("tianji_process_schema_history")
+                    .baselineOnMigrate(false).locations("classpath:db/tianji-process").cleanDisabled(true).load();
+            platform.migrate();
+            platform.validate();
             var outbox = Flyway.configure().dataSource(source).schemas("tianji_process").defaultSchema("tianji_process")
-                    .createSchemas(false).locations("classpath:db/transactional-outbox/postgresql")
+                    .createSchemas(false).baselineOnMigrate(true).baselineVersion("0")
+                    .locations("classpath:db/transactional-outbox/postgresql")
                     .cleanDisabled(true).load();
             outbox.migrate();
             outbox.validate();
@@ -57,12 +64,6 @@ public class TianjiProcessMigrationCli {
             log.info("Native Flowable migration completed");
         }
         try (var source = new HikariDataSource(config)) {
-            var platform = Flyway.configure().dataSource(source).schemas("tianji_process").defaultSchema("tianji_process")
-                    .createSchemas(false).table("tianji_process_schema_history")
-                    .baselineOnMigrate(true).baselineVersion("0")
-                    .locations("classpath:db/tianji-process").cleanDisabled(true).load();
-            platform.migrate();
-            platform.validate();
             var worker = Flyway.configure().dataSource(source).schemas("tianji_process").defaultSchema("tianji_process")
                     .createSchemas(false).table("tianji_worker_schema_history")
                     .baselineOnMigrate(true).baselineVersion("0")
