@@ -12,6 +12,16 @@
 
     <artifactId>stellar-enclosure-tianji-process-server</artifactId>
     <name>stellar-enclosure-tianji-process-server</name>
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>top.egon</groupId>
+                <artifactId>stellar-enclosure-component-transactional-outbox-starter</artifactId>
+                <version>${transactional-outbox.version}</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
     <dependencies>
         <dependency>
             <groupId>org.mapstruct</groupId>
@@ -68,7 +78,6 @@
         <dependency>
             <groupId>top.egon</groupId>
             <artifactId>stellar-enclosure-component-transactional-outbox-starter</artifactId>
-            <version>${transactional-outbox.version}</version>
             <exclusions>
                 <exclusion>
                     <groupId>top.egon</groupId>
