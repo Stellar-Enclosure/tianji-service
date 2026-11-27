@@ -59,6 +59,8 @@ class TianjiSecurityConfigurationTest {
                 .isEqualTo(IdpEndpointAuthenticationPolicy.Requirement.USER_OR_SERVICE);
         assertThat(policy.requirement(new MockHttpServletRequest("GET", "/actuator/health")))
                 .isEqualTo(IdpEndpointAuthenticationPolicy.Requirement.PUBLIC);
+        assertThat(policy.requirement(new MockHttpServletRequest("GET", "/actuator/prometheus")))
+                .isEqualTo(IdpEndpointAuthenticationPolicy.Requirement.PUBLIC);
         assertThat(policy.requirement(new MockHttpServletRequest("POST", AgentCheckpointResumeController.PATH)))
                 .isEqualTo(IdpEndpointAuthenticationPolicy.Requirement.USER);
         assertThat(policy.requirement(new MockHttpServletRequest("GET", "/unclassified")))

@@ -51,7 +51,7 @@ public class TianjiAgentSecurityConfiguration {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .requestCache(cache -> cache.disable())
                 .authorizeHttpRequests(authorize -> authorize
-                        .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                        .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/prometheus").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/authorization/effective-permissions").authenticated()
                         .requestMatchers(HttpMethod.POST, AgentCheckpointResumeController.PATH).authenticated()
                         .requestMatchers("/api/tianji/v1/agent-runs", "/api/tianji/v1/agent-runs/**")
@@ -117,7 +117,7 @@ public class TianjiAgentSecurityConfiguration {
     @ConditionalOnMissingBean(IdpEndpointAuthenticationPolicy.class)
     @ConditionalOnProperty(prefix = "stellar.tianji.agent.api", name = "enabled", havingValue = "true")
     IdpEndpointAuthenticationPolicy tianjiEndpointAuthenticationPolicy() {
-        return new IdpEndpointAuthenticationPolicy(List.of("/actuator/health", "/actuator/health/**"),
+        return new IdpEndpointAuthenticationPolicy(List.of("/actuator/health", "/actuator/health/**", "/actuator/prometheus"),
                 List.of("/api/tianji/v1/agent-process-dispatches", "/api/tianji/v1/agent-process-dispatches/**",
                         AgentRuntimeTemplateController.PATH, LinkedAgentRuntimeController.PATH),
                 List.of("/api/tianji/v1/agent-runs", "/api/tianji/v1/agent-runs/**",

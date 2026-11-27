@@ -286,7 +286,7 @@ public class ProcessSecurityConfiguration {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .requestCache(cache -> cache.disable())
                 .authorizeHttpRequests(authorize -> {
-                    authorize.requestMatchers("/actuator/health", "/actuator/health/**").permitAll();
+                    authorize.requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/prometheus").permitAll();
                     if (enabled) authorize.requestMatchers("/api/tianji/v1/process-releases", "/api/tianji/v1/process-releases/**",
                             "/api/tianji/v1/process-instances", "/api/tianji/v1/process-instances/**",
                             "/api/tianji/v1/decisions", "/api/tianji/v1/decisions/**").authenticated();
@@ -423,7 +423,7 @@ public class ProcessSecurityConfiguration {
     @ConditionalOnMissingBean(IdpEndpointAuthenticationPolicy.class)
     @ConditionalOnProperty(prefix = "stellar.tianji.process.api", name = "enabled", havingValue = "true")
     IdpEndpointAuthenticationPolicy processEndpointAuthenticationPolicy() {
-        return new IdpEndpointAuthenticationPolicy(List.of("/actuator/health", "/actuator/health/**"),
+        return new IdpEndpointAuthenticationPolicy(List.of("/actuator/health", "/actuator/health/**", "/actuator/prometheus"),
                 List.of("/api/tianji/v1/worker-tasks", "/api/tianji/v1/worker-tasks/**", "/api/tianji/v1/agent-result-inbox", ApprovalClient.PATH,
                         WorkerController.ACQUIRE_AUTOMATION_PATH, WorkerController.COMPLETE_AUTOMATION_PATH, WorkerController.FAIL_AUTOMATION_PATH,
                         ProcessEventController.EVENTS_PATH),

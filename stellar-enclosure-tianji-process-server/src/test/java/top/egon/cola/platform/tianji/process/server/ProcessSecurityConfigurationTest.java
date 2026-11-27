@@ -87,6 +87,8 @@ class ProcessSecurityConfigurationTest {
     @Test
     void allows_health_but_denies_other_paths() throws Exception {
         mvc.perform(get("/actuator/health")).andExpect(status().isOk());
+        mvc.perform(get("/actuator/prometheus")).andExpect(status().isOk());
+        mvc.perform(get("/actuator/env")).andExpect(status().isForbidden());
         mvc.perform(get("/process-api")).andExpect(status().isForbidden());
     }
 
@@ -270,6 +272,9 @@ class ProcessSecurityConfigurationTest {
     static class Probe {
         @GetMapping("/actuator/health")
         String health() { return "ok"; }
+
+        @GetMapping("/actuator/prometheus")
+        String metrics() { return "tianji_test 1"; }
 
         @GetMapping("/process-api")
         String process() { return "not exposed"; }
