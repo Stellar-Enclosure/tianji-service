@@ -1,6 +1,5 @@
 package top.egon.cola.platform.tianji.agent.server;
 
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.SynchronousQueue;
@@ -13,6 +12,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
+import top.egon.cola.component.dtp.executor.support.ResizableCapacityBlockingQueue;
 
 /** Dedicated, bounded resources for the standalone host; explicit host beans may replace them. */
 @Configuration(proxyBeanMethods = false)
@@ -23,7 +23,7 @@ public class TianjiAgentExecutionResourcesConfiguration {
     ThreadPoolExecutor tianjiAgentDispatchExecutor(Environment environment) {
         int threads = bounded(environment, "stellar.tianji.agent.runtime.dispatch-threads", 4, 1, 128);
         int capacity = bounded(environment, "stellar.tianji.agent.runtime.dispatch-queue-capacity", 4, 0, 128);
-        BlockingQueue<Runnable> queue = capacity == 0 ? new SynchronousQueue<>() : new ArrayBlockingQueue<>(capacity);
+        BlockingQueue<Runnable> queue = capacity == 0 ? new SynchronousQueue<>() : new ResizableCapacityBlockingQueue<>(capacity);
         return new ThreadPoolExecutor(threads, threads, 0, TimeUnit.SECONDS, queue,
                 threads("tianji-agent-run-"), new ThreadPoolExecutor.AbortPolicy());
     }

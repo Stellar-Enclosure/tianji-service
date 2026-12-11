@@ -82,7 +82,6 @@
         <dependency>
             <groupId>top.egon</groupId>
             <artifactId>stellar-enclosure-component-dynamic-thread-pool-starter</artifactId>
-            <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
