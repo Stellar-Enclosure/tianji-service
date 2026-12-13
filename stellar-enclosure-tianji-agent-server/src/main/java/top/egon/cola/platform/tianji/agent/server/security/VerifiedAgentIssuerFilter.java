@@ -7,6 +7,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 import top.egon.cola.platform.tianji.agent.server.api.LinkedAgentRuntimeController;
+import top.egon.cola.platform.tianquan.jianshen.starter.security.Rbac3AuthenticationToken;
 import top.egon.cola.platform.tianquan.shoubing.contract.ServiceIdentityPrincipal;
 import top.egon.cola.platform.tianquan.shoubing.starter.security.IdpAuthenticationToken;
 
@@ -39,6 +40,13 @@ public final class VerifiedAgentIssuerFilter extends OncePerRequestFilter {
                 }
             }
             catch (IllegalStateException unavailable) { request.removeAttribute(ATTRIBUTE); }
+        } else if (SecurityContextHolder.getContext().getAuthentication() instanceof Rbac3AuthenticationToken rbac3
+                && rbac3.isAuthenticated()
+                && rbac3.getPrincipal().snapshot().permissionSnapshot() != null) {
+            String bridgedIssuer = rbac3.getPrincipal().snapshot().permissionSnapshot().issuer();
+            if (bridgedIssuer != null && !bridgedIssuer.isBlank()) {
+                request.setAttribute(ATTRIBUTE, bridgedIssuer);
+            }
         }
         try { chain.doFilter(request, response); }
         finally { request.removeAttribute(ATTRIBUTE); request.removeAttribute(SERVICE_TOKEN_DIGEST); }
