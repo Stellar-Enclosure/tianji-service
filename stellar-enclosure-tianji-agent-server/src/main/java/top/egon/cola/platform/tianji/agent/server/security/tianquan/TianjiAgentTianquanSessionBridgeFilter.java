@@ -14,6 +14,10 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 import top.egon.cola.platform.tianji.agent.server.security.TianjiAgentPermissions;
+import top.egon.cola.platform.tianquan.auth.starter.TianquanClientCredentialsClient;
+import top.egon.cola.platform.tianquan.auth.starter.TianquanJwtVerificationException;
+import top.egon.cola.platform.tianquan.auth.starter.TianquanJwtVerifier;
+import top.egon.cola.platform.tianquan.auth.starter.TianquanVerifiedJwtVO;
 import top.egon.cola.platform.tianquan.jianshen.contract.authorization.ActiveRoleDescriptor;
 import top.egon.cola.platform.tianquan.jianshen.contract.authorization.RuntimePolicyBinding;
 import top.egon.cola.platform.tianquan.jianshen.contract.authorization.SystemAuthorizationSnapshot;
@@ -96,13 +100,22 @@ public class TianjiAgentTianquanSessionBridgeFilter extends OncePerRequestFilter
 
     private final TianjiAgentTianquanActorResolver actorResolver;
     private final RegistryMetadata registryMetadata;
+    private final TianquanJwtVerifier jwtVerifier;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public TianjiAgentTianquanSessionBridgeFilter(
             TianjiAgentTianquanActorResolver actorResolver,
             PermissionPolicyRegistry policyRegistry) {
+        this(actorResolver, policyRegistry, null);
+    }
+
+    public TianjiAgentTianquanSessionBridgeFilter(
+            TianjiAgentTianquanActorResolver actorResolver,
+            PermissionPolicyRegistry policyRegistry,
+            TianquanJwtVerifier jwtVerifier) {
         this.actorResolver = actorResolver;
         this.registryMetadata = RegistryMetadata.extract(policyRegistry);
+        this.jwtVerifier = jwtVerifier;
     }
 
     @Override
@@ -116,7 +129,13 @@ public class TianjiAgentTianquanSessionBridgeFilter extends OncePerRequestFilter
             return true;
         }
         String token = authHeader.substring(7).trim();
-        return !token.startsWith("tq_") || token.indexOf('.') >= 0;
+        if (token.isEmpty()) {
+            return true;
+        }
+        if (token.startsWith("tq_") && token.indexOf('.') < 0) {
+            return false;
+        }
+        return jwtVerifier == null || !jwtVerifier.isTianquanJwt(token);
     }
 
     @Override
@@ -124,9 +143,14 @@ public class TianjiAgentTianquanSessionBridgeFilter extends OncePerRequestFilter
             HttpServletRequest request,
             HttpServletResponse response,
             FilterChain filterChain) throws ServletException, IOException {
+        String rawBearer = request.getHeader(HttpHeaders.AUTHORIZATION).substring(7).trim();
         TianjiAgentTianquanActor actor;
         try {
-            actor = actorResolver.requireActor(request);
+            if (jwtVerifier != null && jwtVerifier.isTianquanJwt(rawBearer)) {
+                actor = verifyTianquanJwtLocally(rawBearer, request);
+            } else {
+                actor = actorResolver.requireActor(request);
+            }
         } catch (TianjiAgentTianquanSessionException ex) {
             writeError(response, ex.getStatus().value(), ex.getMessage());
             return;
@@ -198,7 +222,6 @@ public class TianjiAgentTianquanSessionBridgeFilter extends OncePerRequestFilter
         Rbac3AuthenticationToken auth = new Rbac3AuthenticationToken(userDetails, authorities);
         SecurityContextHolder.getContext().setAuthentication(auth);
 
-        String rawBearer = request.getHeader(HttpHeaders.AUTHORIZATION).substring(7).trim();
         HttpServletRequest sanitized = new AuthorizationStrippedRequestWrapper(request);
         VerifiedUserTokenCarrier.set(sanitized, rawBearer);
         ACTIVE_BRIDGED_SNAPSHOTS.put(tokenId, snapshot);
@@ -207,6 +230,63 @@ public class TianjiAgentTianquanSessionBridgeFilter extends OncePerRequestFilter
         } finally {
             ACTIVE_BRIDGED_SNAPSHOTS.remove(tokenId);
             VerifiedUserTokenCarrier.clear(sanitized);
+        }
+    }
+
+    private TianjiAgentTianquanActor verifyTianquanJwtLocally(String rawToken, HttpServletRequest request) {
+        final TianquanVerifiedJwtVO verified;
+        try {
+            verified = jwtVerifier.verifyAccessToken(rawToken);
+        } catch (TianquanJwtVerificationException ex) {
+            throw TianjiAgentTianquanSessionException.unauthorized(ex.getMessage());
+        }
+        if (verified.kind() == TianquanVerifiedJwtVO.TokenKind.USER_ACCESS) {
+            String headerTenantId = request.getHeader(TianquanClientCredentialsClient.HEADER_TENANT_ID);
+            if (headerTenantId != null && !headerTenantId.isBlank()
+                    && !headerTenantId.trim().equals(String.valueOf(verified.tenantId()))) {
+                throw TianjiAgentTianquanSessionException.forbidden("请求头租户与当前登录令牌租户不匹配");
+            }
+            return new TianjiAgentTianquanActor(
+                    verified.tenantId(),
+                    verified.tenantCode() == null ? "" : verified.tenantCode(),
+                    verified.superAdmin(),
+                    verified.userId(),
+                    verified.username() == null ? "" : verified.username(),
+                    Set.of("tianji")
+            );
+        }
+        if (verified.kind() == TianquanVerifiedJwtVO.TokenKind.SERVICE_ACCESS) {
+            if (!verified.audience().contains("tianji") && !verified.audience().contains("stellar-internal")) {
+                throw TianjiAgentTianquanSessionException.forbidden("服务客户端令牌未获授访问天机 Agent 资源 (audience=tianji)");
+            }
+            long tenantId = resolveHeaderLong(request.getHeader(TianquanClientCredentialsClient.HEADER_TENANT_ID), 1L);
+            String tenantCode = request.getHeader(TianquanClientCredentialsClient.HEADER_TENANT_CODE);
+            Long actingUserId = resolveOptionalLong(request.getHeader(TianquanClientCredentialsClient.HEADER_ACTING_USER_ID));
+            return new TianjiAgentTianquanActor(
+                    tenantId,
+                    tenantCode == null ? "" : tenantCode.trim(),
+                    true,
+                    actingUserId,
+                    "client:" + verified.clientId(),
+                    Set.of("tianji")
+            );
+        }
+        throw TianjiAgentTianquanSessionException.unauthorized("不支持的天权令牌类型");
+    }
+
+    private static long resolveHeaderLong(String headerVal, long fallback) {
+        Long parsed = resolveOptionalLong(headerVal);
+        return parsed != null && parsed > 0L ? parsed : fallback;
+    }
+
+    private static Long resolveOptionalLong(String headerVal) {
+        if (headerVal == null || headerVal.isBlank()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(headerVal.trim());
+        } catch (NumberFormatException ex) {
+            return null;
         }
     }
 

@@ -108,6 +108,7 @@ import top.egon.cola.platform.tianji.contract.orchestration.ProcessWorkerRecover
 import top.egon.cola.platform.tianji.process.server.security.VerifiedProcessIssuerFilter;
 import top.egon.cola.platform.tianji.process.server.security.tianquan.TianjiProcessTianquanActorResolver;
 import top.egon.cola.platform.tianji.process.server.security.tianquan.TianjiProcessTianquanSessionBridgeFilter;
+import top.egon.cola.platform.tianquan.auth.starter.TianquanJwtVerifier;
 import top.egon.cola.platform.tianquan.jianshen.starter.permission.PermissionPolicyRegistry;
 import top.egon.cola.platform.tianji.process.server.worker.FlowableWorkerService;
 import top.egon.cola.platform.tianji.process.server.worker.WorkerTopicProperties;
@@ -262,7 +263,17 @@ public class ProcessSecurityConfiguration {
             ObjectProvider<Rbac3BearerAuthenticationFilter> authorizationFilters,
             ObjectProvider<PermissionExecutionGuard> policies) throws Exception {
         return processSecurityFilterChain(http, environment, identityFilters, authorizationFilters, policies,
-                emptyProvider(), emptyProvider());
+                emptyProvider(), emptyProvider(), emptyProvider());
+    }
+
+    SecurityFilterChain processSecurityFilterChain(HttpSecurity http, Environment environment,
+            ObjectProvider<IdpBearerAuthenticationFilter> identityFilters,
+            ObjectProvider<Rbac3BearerAuthenticationFilter> authorizationFilters,
+            ObjectProvider<PermissionExecutionGuard> policies,
+            ObjectProvider<TianjiProcessTianquanActorResolver> tianquanActorResolvers,
+            ObjectProvider<PermissionPolicyRegistry> policyRegistries) throws Exception {
+        return processSecurityFilterChain(http, environment, identityFilters, authorizationFilters, policies,
+                tianquanActorResolvers, policyRegistries, emptyProvider());
     }
 
     private static <T> ObjectProvider<T> emptyProvider() {
@@ -280,7 +291,8 @@ public class ProcessSecurityConfiguration {
             ObjectProvider<Rbac3BearerAuthenticationFilter> authorizationFilters,
             ObjectProvider<PermissionExecutionGuard> policies,
             ObjectProvider<TianjiProcessTianquanActorResolver> tianquanActorResolvers,
-            ObjectProvider<PermissionPolicyRegistry> policyRegistries) throws Exception {
+            ObjectProvider<PermissionPolicyRegistry> policyRegistries,
+            ObjectProvider<TianquanJwtVerifier> tianquanJwtVerifiers) throws Exception {
         boolean enabled = environment.getProperty("stellar.tianji.process.api.enabled", Boolean.class, false);
         boolean permissionViewEnabled = enabled
                 && environment.getProperty("egon.cola.platform.tianquan.jianshen.enabled", Boolean.class, false);
@@ -361,11 +373,13 @@ public class ProcessSecurityConfiguration {
             http.addFilterBefore(identity, AnonymousAuthenticationFilter.class);
             http.addFilterBefore(new RequestContextFilter(), IdpBearerAuthenticationFilter.class);
             var tianquanActorResolver = tianquanActorResolvers.getIfAvailable();
-            if (tianquanActorResolver != null) {
+            var tianquanJwtVerifier = tianquanJwtVerifiers.getIfAvailable();
+            if (tianquanActorResolver != null || tianquanJwtVerifier != null) {
                 http.addFilterBefore(
                         new TianjiProcessTianquanSessionBridgeFilter(
                                 tianquanActorResolver,
-                                policyRegistries.getIfAvailable()),
+                                policyRegistries.getIfAvailable(),
+                                tianquanJwtVerifier),
                         IdpBearerAuthenticationFilter.class);
             }
             http.addFilterAfter(new VerifiedProcessIssuerFilter(), IdpBearerAuthenticationFilter.class);

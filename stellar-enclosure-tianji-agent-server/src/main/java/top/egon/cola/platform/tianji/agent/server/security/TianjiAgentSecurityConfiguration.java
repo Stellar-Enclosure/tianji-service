@@ -24,6 +24,7 @@ import top.egon.cola.platform.tianji.agent.server.api.AgentRuntimeTemplateContro
 import top.egon.cola.platform.tianji.agent.server.api.LinkedAgentRuntimeController;
 import top.egon.cola.platform.tianji.agent.server.security.tianquan.TianjiAgentTianquanActorResolver;
 import top.egon.cola.platform.tianji.agent.server.security.tianquan.TianjiAgentTianquanSessionBridgeFilter;
+import top.egon.cola.platform.tianquan.auth.starter.TianquanJwtVerifier;
 import top.egon.cola.platform.tianquan.jianshen.starter.permission.PermissionExecutionGuard;
 import top.egon.cola.platform.tianquan.jianshen.starter.permission.PermissionPolicyRegistry;
 import top.egon.cola.platform.tianquan.jianshen.starter.security.Rbac3BearerAuthenticationFilter;
@@ -47,7 +48,8 @@ public class TianjiAgentSecurityConfiguration {
             ObjectProvider<Rbac3BearerAuthenticationFilter> authorizationFilters,
             ObjectProvider<PermissionExecutionGuard> policies,
             ObjectProvider<TianjiAgentTianquanActorResolver> tianquanActorResolvers,
-            ObjectProvider<PermissionPolicyRegistry> policyRegistries) throws Exception {
+            ObjectProvider<PermissionPolicyRegistry> policyRegistries,
+            ObjectProvider<TianquanJwtVerifier> tianquanJwtVerifiers) throws Exception {
         boolean enabled = environment.getProperty("stellar.tianji.agent.api.enabled", Boolean.class, false);
         boolean historicalReceiptEnabled = enabled && environment.getProperty(
                 TianjiHistoricalStartReceiptPermissions.ENABLED, Boolean.class, false)
@@ -102,11 +104,13 @@ public class TianjiAgentSecurityConfiguration {
             http.addFilterBefore(identity, AnonymousAuthenticationFilter.class);
             http.addFilterBefore(new RequestContextFilter(), IdpBearerAuthenticationFilter.class);
             var tianquanActorResolver = tianquanActorResolvers.getIfAvailable();
-            if (tianquanActorResolver != null) {
+            var tianquanJwtVerifier = tianquanJwtVerifiers.getIfAvailable();
+            if (tianquanActorResolver != null || tianquanJwtVerifier != null) {
                 http.addFilterBefore(
                         new TianjiAgentTianquanSessionBridgeFilter(
                                 tianquanActorResolver,
-                                policyRegistries.getIfAvailable()),
+                                policyRegistries.getIfAvailable(),
+                                tianquanJwtVerifier),
                         IdpBearerAuthenticationFilter.class);
             }
             http.addFilterAfter(new VerifiedAgentIssuerFilter(), IdpBearerAuthenticationFilter.class);

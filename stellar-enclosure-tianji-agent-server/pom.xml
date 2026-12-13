@@ -66,6 +66,11 @@
         </dependency>
         <dependency>
             <groupId>top.egon</groupId>
+            <artifactId>tianquan-auth-starter</artifactId>
+            <version>0.1.0</version>
+        </dependency>
+        <dependency>
+            <groupId>top.egon</groupId>
             <artifactId>stellar-enclosure-component-rpc-tianshu-adapter</artifactId>
             <version>0.0.1</version>
         </dependency>
