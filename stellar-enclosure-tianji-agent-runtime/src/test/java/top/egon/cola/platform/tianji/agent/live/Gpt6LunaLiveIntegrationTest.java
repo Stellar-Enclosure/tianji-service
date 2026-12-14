@@ -40,6 +40,8 @@ class Gpt6LunaLiveIntegrationTest {
 
     @BeforeAll
     static void initKey() throws Exception {
+        Assumptions.assumeTrue(Boolean.parseBoolean(System.getenv("TIANJI_RUN_LIVE_MODEL_TESTS")),
+                "Skipping live model test unless TIANJI_RUN_LIVE_MODEL_TESTS=true");
         File env = new File("/Users/mario/SelfProject/Stellar-Enclosure/.env");
         if (env.exists()) {
             for (String line : Files.readAllLines(env.toPath())) {

@@ -1,6 +1,8 @@
 package top.egon.cola.platform.tianji.process.server.api;
 
 import io.opentelemetry.api.OpenTelemetry;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -14,6 +16,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianji.contract.orchestration.AgentResultReceipt;
 import top.egon.cola.platform.tianji.process.server.bridge.AgentResultInbox;
 import top.egon.cola.platform.tianji.process.server.identity.ProcessActor;
@@ -29,6 +33,13 @@ import java.util.Objects;
 @RestController
 @RequestMapping(path = "/api/tianji/v1/agent-result-inbox", produces = MediaType.APPLICATION_JSON_VALUE)
 @ConditionalOnProperty(prefix = "stellar.tianji.process", name = {"api.enabled", "agent-results.enabled"}, havingValue = "true")
+@Tag(name = "tianji-process")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianji-process",
+        entityDomainName = "天机流程与案例编排实体域",
+        interfaceGroupCode = "tianji-process")
 public class AgentResultInboxController {
     private final AgentResultInbox inbox;
     private final TianjiProcessAccess access;
@@ -53,6 +64,8 @@ public class AgentResultInboxController {
         this.observation = Objects.requireNonNull(observation, "observation");
     }
 
+    @Operation(operationId = "tianji.process.agentResultInbox.receive", summary = "Receive linked agent result receipt")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.INTERNAL)
     @PermissionResource(key = TianjiProcessPermissions.AGENT_RESULT_RECEIVE_API, type = ResourceType.API,
             labelPage = "tianji.process.permissions", labelKey = "api.agent.result.receive",
             allowedPrincipals = PermissionManifest.PrincipalType.SERVICE, oauthScopes = TianjiProcessPermissions.AGENT_RESULT_RECEIVE_SCOPE)

@@ -1,5 +1,7 @@
 package top.egon.cola.platform.tianji.agent.server.api;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -17,6 +19,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianji.agent.application.run.AgentResultArtifactVerifier;
 import top.egon.cola.platform.tianji.agent.domain.AgentLedgerException;
 import top.egon.cola.platform.tianji.agent.domain.TrustedAgentActor;
@@ -46,6 +50,13 @@ import java.util.function.Predicate;
 @RequiredArgsConstructor(onConstructor_ = @Autowired)
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @ConditionalOnProperty(prefix = "stellar.tianji.agent.api", name = "enabled", havingValue = "true")
+@Tag(name = "tianji-agent")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianji-agent",
+        entityDomainName = "天机智能体运行时实体域",
+        interfaceGroupCode = "tianji-agent")
 public class AgentRuntimeTemplateController {
     public static final String PATH = "/api/tianji/v2/agent-definitions";
     static final String NEW_ADMISSION = "stellar.tianji.agent.runtime-v2.enabled";
@@ -80,6 +91,8 @@ public class AgentRuntimeTemplateController {
                 .body(new AgentErrorDTO(code, code.name(), null, null, null));
     }
 
+    @Operation(operationId = "tianji.agent.template.publish", summary = "Publish agent runtime template")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.INTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.TEMPLATE_PUBLISH_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.agent.templatePublish",
             allowedPrincipals = PermissionManifest.PrincipalType.SERVICE, oauthScopes = TianjiAgentPermissions.TEMPLATE_PUBLISH_SCOPE)

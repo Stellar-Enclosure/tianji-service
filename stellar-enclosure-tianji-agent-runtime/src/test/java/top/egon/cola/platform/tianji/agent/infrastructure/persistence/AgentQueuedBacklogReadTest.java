@@ -100,6 +100,9 @@ class AgentQueuedBacklogReadTest {
         }
 
         private Object query(InvocationOnMock invocation) {
+            String name = invocation.getMethod().getName();
+            if ("getDataSource".equals(name)) return source;
+            if (name.startsWith("set")) return null;
             assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
             assertTrue(TransactionSynchronizationManager.hasResource(source));
             assertFalse(TransactionSynchronizationManager.isCurrentTransactionReadOnly());

@@ -1,5 +1,7 @@
 package top.egon.cola.platform.tianji.agent.server.api;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.MediaType;
@@ -9,6 +11,8 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianji.agent.server.security.TianjiAgentAccess;
 import top.egon.cola.platform.tianji.agent.server.security.TianjiAgentPermissions;
 import top.egon.cola.platform.tianji.contract.agent.AgentEventsQuery;
@@ -23,6 +27,13 @@ import java.io.IOException;
 @RestController
 @RequestMapping("/api/tianji/v1/agent-runs")
 @ConditionalOnProperty(prefix = "stellar.tianji.agent.api", name = "enabled", havingValue = "true")
+@Tag(name = "tianji-agent")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianji-agent",
+        entityDomainName = "天机智能体运行时实体域",
+        interfaceGroupCode = "tianji-agent")
 public class AgentRunSseController {
     private final TianjiAgentAccess access;
     private final AgentRunEventStream streams;
@@ -32,6 +43,8 @@ public class AgentRunSseController {
         this.streams = Objects.requireNonNull(streams, "streams");
     }
 
+    @Operation(operationId = "tianji.agent.run.eventsSse", summary = "Stream agent run SSE events")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.EVENTS_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.agent.events",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},

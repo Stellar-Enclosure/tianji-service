@@ -1,5 +1,7 @@
 package top.egon.cola.platform.tianji.process.server.api;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
@@ -12,6 +14,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianji.contract.orchestration.DecisionResultDTO;
 import top.egon.cola.platform.tianji.contract.orchestration.EvaluateDecisionCommand;
 import top.egon.cola.platform.tianji.contract.orchestration.GetProcessInstanceQuery;
@@ -47,6 +51,13 @@ import java.util.stream.Collectors;
 @RestController
 @RequestMapping(path = "/api/tianji/v1", produces = MediaType.APPLICATION_JSON_VALUE)
 @ConditionalOnProperty(prefix = "stellar.tianji.process.api", name = "enabled", havingValue = "true")
+@Tag(name = "tianji-process")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianji-process",
+        entityDomainName = "天机流程与案例编排实体域",
+        interfaceGroupCode = "tianji-process")
 public class ProcessController {
     public static final String CORRELATION_PATH = "/process-instance-correlations";
     private static final Set<String> CORRELATION_PARAMETERS = Set.of("correlationId", "fromInclusive", "toExclusive", "cursor");
@@ -64,6 +75,8 @@ public class ProcessController {
         this.access = Objects.requireNonNull(access, "access");
     }
 
+    @Operation(operationId = "tianji.process.release.publish", summary = "Publish v1 process release")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiProcessPermissions.RELEASE_PUBLISH_API, type = ResourceType.API,
             labelPage = "tianji.process.permissions", labelKey = "api.release.publish",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
@@ -79,6 +92,8 @@ public class ProcessController {
         return noStore(release(releases.publish(actor, command.releaseVersion(), models)));
     }
 
+    @Operation(operationId = "tianji.process.release.get", summary = "Get v1 process release")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiProcessPermissions.RELEASE_GET_API, type = ResourceType.API,
             labelPage = "tianji.process.permissions", labelKey = "api.release.get",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
@@ -90,6 +105,8 @@ public class ProcessController {
         return noStore(release(releases.get(actor, new GetProcessReleaseQuery(releaseVersion).releaseVersion())));
     }
 
+    @Operation(operationId = "tianji.process.instance.start", summary = "Start v1 process instance")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiProcessPermissions.START_API, type = ResourceType.API,
             labelPage = "tianji.process.permissions", labelKey = "api.process.start",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
@@ -103,6 +120,8 @@ public class ProcessController {
         return noStore(instance(processes.start(actor, input)));
     }
 
+    @Operation(operationId = "tianji.process.instance.get", summary = "Get v1 process instance")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiProcessPermissions.GET_API, type = ResourceType.API,
             labelPage = "tianji.process.permissions", labelKey = "api.process.get",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
@@ -114,6 +133,8 @@ public class ProcessController {
         return noStore(instance(processes.get(actor, new GetProcessInstanceQuery(instanceId).instanceId())));
     }
 
+    @Operation(operationId = "tianji.process.instance.listByCorrelation", summary = "List process instances by correlation ID")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiProcessPermissions.CORRELATION_LIST_API, type = ResourceType.API,
             labelPage = "tianji.process.permissions", labelKey = "api.process.correlations",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
@@ -133,6 +154,8 @@ public class ProcessController {
         return noStore(processes.listByCorrelation(actor, query));
     }
 
+    @Operation(operationId = "tianji.process.decision.evaluate", summary = "Evaluate DMN decision")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiProcessPermissions.DECISION_API, type = ResourceType.API,
             labelPage = "tianji.process.permissions", labelKey = "api.decision.evaluate",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},

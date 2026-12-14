@@ -71,6 +71,10 @@
         </dependency>
         <dependency>
             <groupId>top.egon</groupId>
+            <artifactId>stellar-enclosure-yuheng-starter-openapi-webmvc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>top.egon</groupId>
             <artifactId>stellar-enclosure-component-rpc-tianshu-adapter</artifactId>
             <version>0.0.1</version>
         </dependency>

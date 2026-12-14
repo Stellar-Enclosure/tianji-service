@@ -1,5 +1,7 @@
 package top.egon.cola.platform.tianji.agent.server.api;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -14,6 +16,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianji.agent.domain.memory.MemoryOperationContext;
 import top.egon.cola.platform.tianji.agent.infrastructure.memory.PostgresMemoryService;
 import top.egon.cola.platform.tianji.agent.server.security.TianjiAgentAccess;
@@ -43,12 +47,21 @@ import java.time.Instant;
 @RestController("memoryController")
 @RequestMapping(path = MemoryClient.PATH, produces = MediaType.APPLICATION_JSON_VALUE, consumes = MediaType.APPLICATION_JSON_VALUE)
 @ConditionalOnProperty(prefix = "stellar.tianji.agent", name = {"api.enabled", "memory.enabled", "memory.http.enabled"}, havingValue = "true")
+@Tag(name = "tianji-agent")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianji-agent",
+        entityDomainName = "天机智能体运行时实体域",
+        interfaceGroupCode = "tianji-agent")
 public class MemoryController {
     @Qualifier("tianjiMemoryService")
     private final PostgresMemoryService memory;
     @Qualifier("tianjiAgentAccess")
     private final TianjiAgentAccess access;
 
+    @Operation(operationId = "tianji.agent.memory.get", summary = "Get memory entry")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.MEMORY_GET_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.memory.get",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
@@ -59,6 +72,8 @@ public class MemoryController {
         return noStore(memory.get(context(TianjiAgentPermissions.MEMORY_GET_API), request));
     }
 
+    @Operation(operationId = "tianji.agent.memory.retrieve", summary = "Retrieve semantic memory entries")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.MEMORY_RETRIEVE_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.memory.retrieve",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
@@ -69,6 +84,8 @@ public class MemoryController {
         return noStore(memory.retrieve(context(TianjiAgentPermissions.MEMORY_RETRIEVE_API), request));
     }
 
+    @Operation(operationId = "tianji.agent.memory.candidates", summary = "List memory candidates")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.MEMORY_CANDIDATES_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.memory.candidates",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
@@ -79,6 +96,8 @@ public class MemoryController {
         return noStore(memory.candidates(context(TianjiAgentPermissions.MEMORY_CANDIDATES_API), request));
     }
 
+    @Operation(operationId = "tianji.agent.memory.upsert", summary = "Upsert memory entry")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.MEMORY_UPSERT_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.memory.upsert",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
@@ -89,6 +108,8 @@ public class MemoryController {
         return noStore(memory.replayCommittedUpsert(context(TianjiAgentPermissions.MEMORY_UPSERT_API), request));
     }
 
+    @Operation(operationId = "tianji.agent.memory.correct", summary = "Correct memory entry")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.MEMORY_CORRECT_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.memory.correct",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
@@ -99,6 +120,8 @@ public class MemoryController {
         return noStore(memory.replayCommittedCorrection(context(TianjiAgentPermissions.MEMORY_CORRECT_API), request));
     }
 
+    @Operation(operationId = "tianji.agent.memory.forget", summary = "Forget memory entry")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.MEMORY_FORGET_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.memory.forget",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},

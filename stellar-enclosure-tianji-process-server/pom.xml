@@ -68,6 +68,10 @@
             <version>0.1.1</version>
         </dependency>
         <dependency>
+            <groupId>top.egon</groupId>
+            <artifactId>stellar-enclosure-yuheng-starter-openapi-webmvc</artifactId>
+        </dependency>
+        <dependency>
             <groupId>org.flowable</groupId>
             <artifactId>flowable-spring-boot-starter-process</artifactId>
             <version>${flowable.version}</version>

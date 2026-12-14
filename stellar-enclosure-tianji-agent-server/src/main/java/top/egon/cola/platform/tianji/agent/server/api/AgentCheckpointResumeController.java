@@ -1,5 +1,7 @@
 package top.egon.cola.platform.tianji.agent.server.api;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -12,6 +14,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianji.agent.domain.AgentLedgerException;
 import top.egon.cola.platform.tianji.agent.domain.TrustedAgentActor;
 import top.egon.cola.platform.tianji.agent.infrastructure.adk.session.AgentCheckpointTakeoverService.Acknowledgement;
@@ -39,6 +43,13 @@ import java.util.concurrent.TimeoutException;
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @ConditionalOnProperty(prefix = "stellar.tianji.agent",
         name = {"api.enabled", "checkpoint-resume.api.enabled"}, havingValue = "true")
+@Tag(name = "tianji-agent")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianji-agent",
+        entityDomainName = "天机智能体运行时实体域",
+        interfaceGroupCode = "tianji-agent")
 public class AgentCheckpointResumeController {
     public static final String PATH = "/api/tianji/v1/agent-checkpoints/resume";
     private static final Duration MAX_RESPONSE_WAIT = Duration.ofSeconds(35);
@@ -70,6 +81,8 @@ public class AgentCheckpointResumeController {
         this.responseWait = responseWait;
     }
 
+    @Operation(operationId = "tianji.agent.checkpoint.resume", summary = "Resume expired agent run checkpoint")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.CHECKPOINT_RESUME_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.agent.checkpointResume",
             allowedPrincipals = PermissionManifest.PrincipalType.USER,

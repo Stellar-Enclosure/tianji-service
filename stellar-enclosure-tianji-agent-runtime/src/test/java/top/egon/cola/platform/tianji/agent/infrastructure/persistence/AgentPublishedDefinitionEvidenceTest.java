@@ -490,6 +490,9 @@ class AgentPublishedDefinitionEvidenceTest {
         }
 
         private Object jdbcCall(InvocationOnMock call) throws SQLException {
+            String name = call.getMethod().getName();
+            if ("getDataSource".equals(name)) return source;
+            if (name.startsWith("set")) return null;
             assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
             assertTrue(TransactionSynchronizationManager.hasResource(source));
             assertFalse(TransactionSynchronizationManager.isCurrentTransactionReadOnly());
@@ -522,6 +525,7 @@ class AgentPublishedDefinitionEvidenceTest {
                     var row = mock(ResultSet.class);
                     when(row.getString("content_sha256")).thenReturn(hash);
                     when(row.getString("specification")).thenReturn(specification);
+                    when(row.getTimestamp("created_at")).thenReturn(Timestamp.from(OBSERVED));
                     yield List.of(((RowMapper<?>) args[1]).mapRow(row, 0));
                 }
                 default -> throw new AssertionError("Unexpected JDBC method");

@@ -1,5 +1,7 @@
 package top.egon.cola.platform.tianji.process.server.api;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -14,6 +16,8 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianji.contract.orchestration.GetProcessStartReceiptQuery;
 import top.egon.cola.platform.tianji.contract.orchestration.ProcessStartReceiptDTO;
 import top.egon.cola.platform.tianji.process.server.execution.ProcessExecutionService;
@@ -32,6 +36,13 @@ import java.util.Set;
 @RequestMapping(path = ProcessStartReceiptController.PATH, produces = MediaType.APPLICATION_JSON_VALUE)
 @ConditionalOnProperty(prefix = "stellar.tianji.process.api",
         name = {"enabled", "start-receipt-read-enabled"}, havingValue = "true")
+@Tag(name = "tianji-process")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianji-process",
+        entityDomainName = "天机流程与案例编排实体域",
+        interfaceGroupCode = "tianji-process")
 @RequiredArgsConstructor(onConstructor_ = @Autowired)
 public class ProcessStartReceiptController {
     public static final String PATH = "/api/tianji/v1/process-start-receipts";
@@ -40,6 +51,8 @@ public class ProcessStartReceiptController {
     @Qualifier("processExecutionService") private final ProcessExecutionService processes;
     @Qualifier("tianjiProcessAccess") private final TianjiProcessAccess access;
 
+    @Operation(operationId = "tianji.process.startReceipt.get", summary = "Get process start receipt")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiProcessPermissions.START_RECEIPT_GET_API, type = ResourceType.API,
             labelPage = "tianji.process.permissions", labelKey = "api.process.startReceipt",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},

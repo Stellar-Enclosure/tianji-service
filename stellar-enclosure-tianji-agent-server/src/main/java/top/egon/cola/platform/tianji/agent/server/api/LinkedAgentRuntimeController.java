@@ -1,5 +1,7 @@
 package top.egon.cola.platform.tianji.agent.server.api;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -17,6 +19,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianji.agent.application.run.TianjiSiExecutionBundleService;
 import top.egon.cola.platform.tianji.agent.domain.AgentLedgerException;
 import top.egon.cola.platform.tianji.agent.infrastructure.persistence.AgentLinkedSubmissionService;
@@ -41,6 +45,13 @@ import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.R
 @RequiredArgsConstructor(onConstructor_ = @Autowired)
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @ConditionalOnProperty(prefix = "stellar.tianji.agent", name = {"api.enabled", "linked.enabled"}, havingValue = "true")
+@Tag(name = "tianji-agent")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianji-agent",
+        entityDomainName = "天机智能体运行时实体域",
+        interfaceGroupCode = "tianji-agent")
 public class LinkedAgentRuntimeController {
     public static final String PATH = "/api/tianji/v2/agent-process-dispatches/submit";
 
@@ -62,6 +73,8 @@ public class LinkedAgentRuntimeController {
         return AgentRuntimeTemplateController.invalidRuntimeCommandResponse();
     }
 
+    @Operation(operationId = "tianji.agent.linkedRuntime.submit", summary = "Submit v2 linked process agent runtime dispatch")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.INTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.LINKED_RUNTIME_SUBMIT_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.linked.runtimeSubmit",
             allowedPrincipals = PermissionManifest.PrincipalType.SERVICE, oauthScopes = TianjiAgentPermissions.LINKED_SUBMIT_SCOPE)

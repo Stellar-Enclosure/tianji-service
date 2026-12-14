@@ -1,5 +1,7 @@
 package top.egon.cola.platform.tianji.process.server.api;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.Valid;
@@ -29,6 +31,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import tools.jackson.databind.json.JsonMapper;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianji.contract.orchestration.OrchestrationErrorDTO;
 import top.egon.cola.platform.tianji.contract.orchestration.automation.AutomationInstanceDTO;
 import top.egon.cola.platform.tianji.contract.orchestration.automation.ProcessNodeExecutionPageDTO;
@@ -80,6 +84,13 @@ import static top.egon.cola.platform.tianji.process.server.security.TianjiProces
 @RestController("processNodeExecutionController")
 @RequestMapping(produces = MediaType.APPLICATION_JSON_VALUE)
 @ConditionalOnProperty(prefix = "stellar.tianji.process.api", name = "enabled", havingValue = "true")
+@Tag(name = "tianji-process")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianji-process",
+        entityDomainName = "天机流程与案例编排实体域",
+        interfaceGroupCode = "tianji-process")
 @RequiredArgsConstructor(onConstructor_ = @Autowired)
 public class ProcessNodeExecutionController {
     public static final String PATH = ProcessAutomationController.INSTANCE_PATH + "/node-executions";
@@ -107,6 +118,8 @@ public class ProcessNodeExecutionController {
         this(access, instances, bindings, nodes, converter, transaction, null, null);
     }
 
+    @Operation(operationId = "tianji.process.nodeExecution.retry", summary = "Retry failed v2 automation process node")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PostMapping(path = RETRY_PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
     @PermissionResource(key = AUTOMATION_NODE_RETRY_API, type = ResourceType.API, labelPage = "tianji.process.permissions",
             labelKey = "api.automation.node.retry", allowedPrincipals = {PrincipalType.USER, PrincipalType.SERVICE},
@@ -133,6 +146,8 @@ public class ProcessNodeExecutionController {
         Instant refresh(ProcessActor actor);
     }
 
+    @Operation(operationId = "tianji.process.nodeExecution.list", summary = "List v2 automation process node executions")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @GetMapping(PATH)
     @PermissionResource(key = AUTOMATION_NODE_EXECUTION_LIST_API, type = ResourceType.API, labelPage = "tianji.process.permissions",
             labelKey = "api.automation.node.execution.list", allowedPrincipals = {PrincipalType.USER, PrincipalType.SERVICE},

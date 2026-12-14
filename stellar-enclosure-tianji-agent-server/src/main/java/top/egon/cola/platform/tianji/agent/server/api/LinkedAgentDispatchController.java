@@ -1,5 +1,7 @@
 package top.egon.cola.platform.tianji.agent.server.api;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Objects;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -10,6 +12,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianji.agent.domain.AgentLedgerException;
 import top.egon.cola.platform.tianji.agent.infrastructure.persistence.AgentLinkedSubmissionService;
 import top.egon.cola.platform.tianji.agent.server.security.TianjiAgentAccess;
@@ -31,6 +35,13 @@ import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.R
 @RestController
 @RequestMapping(path = "/api/tianji/v1/agent-process-dispatches", produces = MediaType.APPLICATION_JSON_VALUE)
 @ConditionalOnProperty(prefix = "stellar.tianji.agent.linked", name = "enabled", havingValue = "true")
+@Tag(name = "tianji-agent")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianji-agent",
+        entityDomainName = "天机智能体运行时实体域",
+        interfaceGroupCode = "tianji-agent")
 public class LinkedAgentDispatchController {
     private final AgentLinkedSubmissionService submissions;
     private final TianjiAgentAccess access;
@@ -47,6 +58,8 @@ public class LinkedAgentDispatchController {
         if (properties.submissionEnabled() && admission == null) throw new IllegalStateException("TIANJI_LINKED_SERVICE_ADMISSION_REQUIRED");
     }
 
+    @Operation(operationId = "tianji.agent.linkedDispatch.submit", summary = "Submit linked process agent dispatch")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.INTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.LINKED_SUBMIT_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.linked.submit",
             allowedPrincipals = {PermissionManifest.PrincipalType.SERVICE}, oauthScopes = TianjiAgentPermissions.LINKED_SUBMIT_SCOPE)
@@ -69,6 +82,8 @@ public class LinkedAgentDispatchController {
         return ResponseEntity.accepted().cacheControl(CacheControl.noStore()).body(new LinkedAgentStartResult(query, current.run()));
     }
 
+    @Operation(operationId = "tianji.agent.linkedDispatch.resolve", summary = "Resolve linked process agent dispatch")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.INTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.LINKED_RESOLVE_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.linked.resolve",
             allowedPrincipals = {PermissionManifest.PrincipalType.SERVICE}, oauthScopes = TianjiAgentPermissions.LINKED_RESOLVE_SCOPE)
@@ -82,6 +97,8 @@ public class LinkedAgentDispatchController {
                 .body(new LinkedAgentLookupResult(query, result.isPresent(), result.orElse(null)));
     }
 
+    @Operation(operationId = "tianji.agent.linkedDispatch.close", summary = "Close linked process agent dispatch")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.INTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.LINKED_CLOSE_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.linked.close",
             allowedPrincipals = {PermissionManifest.PrincipalType.SERVICE}, oauthScopes = TianjiAgentPermissions.LINKED_CLOSE_SCOPE)

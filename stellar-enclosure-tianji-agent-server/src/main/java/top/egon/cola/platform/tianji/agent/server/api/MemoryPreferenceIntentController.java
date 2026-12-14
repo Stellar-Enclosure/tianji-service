@@ -1,5 +1,7 @@
 package top.egon.cola.platform.tianji.agent.server.api;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
@@ -8,6 +10,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianji.agent.domain.memory.MemoryOperationContext;
 import top.egon.cola.platform.tianji.agent.server.integration.memory.MemoryPreferenceIntentAccess;
 import top.egon.cola.platform.tianji.agent.server.security.TianjiAgentAccess;
@@ -28,11 +32,20 @@ import java.util.Objects;
 @RestController
 @RequestMapping(path = MemoryClient.PATH + "/preference-intents", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
 @ConditionalOnProperty(prefix = "stellar.tianji.agent", name = {"api.enabled", "memory.enabled", "memory.http.enabled", "memory.extraction.intents.http.enabled"}, havingValue = "true")
+@Tag(name = "tianji-agent")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianji-agent",
+        entityDomainName = "天机智能体运行时实体域",
+        interfaceGroupCode = "tianji-agent")
 public class MemoryPreferenceIntentController {
     private final MemoryPreferenceIntentAccess intents;
     private final TianjiAgentAccess access;
     public MemoryPreferenceIntentController(MemoryPreferenceIntentAccess intents, TianjiAgentAccess access) { this.intents = Objects.requireNonNull(intents, "intents"); this.access = Objects.requireNonNull(access, "access"); }
 
+    @Operation(operationId = "tianji.agent.memory.preferenceIntentStatus", summary = "Get memory preference intent status")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.MEMORY_PREFERENCE_INTENT_STATUS_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.memory.preferenceIntentStatus", allowedPrincipals = PermissionManifest.PrincipalType.USER,
             oauthScopes = {TianjiAgentPermissions.MEMORY_READ_SCOPE, TianjiAgentPermissions.READ_SCOPE})
@@ -42,6 +55,8 @@ public class MemoryPreferenceIntentController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(intents.status(context(TianjiAgentPermissions.MEMORY_PREFERENCE_INTENT_STATUS_API), query));
     }
 
+    @Operation(operationId = "tianji.agent.memory.cancelPreferenceIntent", summary = "Cancel memory preference intent")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.MEMORY_PREFERENCE_INTENT_CANCEL_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.memory.cancelPreferenceIntent", allowedPrincipals = PermissionManifest.PrincipalType.USER,
             oauthScopes = {TianjiAgentPermissions.MEMORY_FORGET_SCOPE, TianjiAgentPermissions.READ_SCOPE})

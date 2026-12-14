@@ -32,6 +32,12 @@
             <groupId>top.egon</groupId>
             <artifactId>stellar-enclosure-component-agent-flow-starter</artifactId>
             <version>${agent-flow.version}</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>io.swagger.core.v3</groupId>
+                    <artifactId>swagger-annotations</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
         <dependency>
             <groupId>top.egon</groupId>

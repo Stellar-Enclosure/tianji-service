@@ -29,6 +29,13 @@ import static top.egon.cola.platform.tianji.agent.infrastructure.persistence.Con
 class AgentDeadlineEffectTest {
     private static final GetAgentRunQuery QUERY = new GetAgentRunQuery(RUN.runId());
     private static final AgentRunLease EXPIRED_HINT = new AgentRunLease(LEASE.runId(), LEASE.owner(), LEASE.epoch(), NOW.minusSeconds(1));
+    private static final AgentJsonCodec CODEC = new AgentJsonCodec();
+    private static final String DEF_HASH = CODEC.definitionHash(DEFINITION);
+    private static final String SNAPSHOT_JSON = CODEC.write(
+            new top.egon.cola.platform.tianji.agent.domain.AgentExecutionSnapshot(
+                    DEFINITION, DEF_HASH, POLICY,
+                    new top.egon.cola.platform.tianji.contract.agent.AgentInputDTO("private-input", null, null), null),
+            AgentJsonCodec.MAX_SNAPSHOT_BYTES);
 
     @Test void repository_fences_the_exact_owner_run_revision_and_execution_generation_at_database_deadline() {
         var jdbc = mock(JdbcTemplate.class);
@@ -72,7 +79,7 @@ class AgentDeadlineEffectTest {
                 assertEquals(timedOut(), fixture.service.expireDeadline(ACTOR, EXPIRED_HINT, QUERY, RUN.revision(), effect));
                 var resultJson = ArgumentCaptor.forClass(String.class);
                 var order = inOrder(fixture.repository, fixture.connection);
-                order.verify(fixture.repository).run(ACTOR, RUN.runId());
+                order.verify(fixture.repository).runForUpdate(ACTOR, RUN.runId());
                 order.verify(fixture.repository).expireDeadline(eq(ACTOR), eq(EXPIRED_HINT), eq(RUN.revision()), resultJson.capture());
                 order.verify(fixture.repository).markOutstandingBudgetUnknown(ACTOR.tenantId(), RUN.runId());
                 order.verify(fixture.repository).databaseNow();
@@ -147,7 +154,7 @@ class AgentDeadlineEffectTest {
 
     @Test void missing_owned_run_is_not_found_before_deadline_or_budget_writes() throws Exception {
         try (var fixture = new Fixture()) {
-            when(fixture.repository.run(ACTOR, RUN.runId())).thenReturn(Optional.empty());
+            when(fixture.repository.runForUpdate(ACTOR, RUN.runId())).thenReturn(Optional.empty());
             assertEquals(AgentErrorCodeEnum.TIANJI_RESOURCE_NOT_FOUND, assertThrows(AgentLedgerException.class,
                     () -> fixture.service.expireDeadline(ACTOR, EXPIRED_HINT, QUERY, RUN.revision(), "NONE")).code());
             verify(fixture.repository, never()).expireDeadline(any(), any(AgentRunLease.class), anyLong(), anyString());
@@ -173,7 +180,7 @@ class AgentDeadlineEffectTest {
     }
 
     private static JdbcAgentLedgerRepository.StoredRun stored(AgentRunDTO run, String resultJson) {
-        return new JdbcAgentLedgerRepository.StoredRun(run, "a".repeat(64), resultJson, "correlation", null, LEASE.owner(), LEASE.epoch(), EXPIRED_HINT.expiresAt(), null);
+        return new JdbcAgentLedgerRepository.StoredRun(run, "a".repeat(64), resultJson, "correlation", SNAPSHOT_JSON, LEASE.owner(), LEASE.epoch(), EXPIRED_HINT.expiresAt(), null);
     }
 
     private static final class Fixture implements AutoCloseable {
@@ -189,7 +196,9 @@ class AgentDeadlineEffectTest {
             construction = mockConstruction(JdbcAgentLedgerRepository.class);
             service = new AgentLedgerService(source);
             repository = construction.constructed().getFirst();
-            when(repository.run(ACTOR, RUN.runId())).thenReturn(Optional.of(stored(RUN, null)));
+            when(repository.runForUpdate(ACTOR, RUN.runId())).thenReturn(Optional.of(stored(RUN, null)));
+            when(repository.definition(ACTOR.tenantId(), RUN.definitionKey(), RUN.definitionVersion()))
+                    .thenReturn(Optional.of(new JdbcAgentLedgerRepository.DefinitionRow(DEF_HASH, DEFINITION)));
             when(repository.databaseNow()).thenReturn(NOW);
             when(repository.expireDeadline(eq(ACTOR), any(AgentRunLease.class), anyLong(), anyString())).thenAnswer(invocation -> {
                 assertTrue(TransactionSynchronizationManager.hasResource(source));

@@ -1,5 +1,7 @@
 package top.egon.cola.platform.tianji.process.server.api;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
@@ -11,6 +13,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianji.contract.orchestration.GetProcessInstanceQuery;
 import top.egon.cola.platform.tianji.contract.orchestration.ProcessWorkerFailuresDTO;
 import top.egon.cola.platform.tianji.contract.orchestration.RecoverProcessWorkerCommand;
@@ -30,6 +34,13 @@ import java.util.Objects;
 @RequestMapping(path = "/api/tianji/v1/process-instances", produces = MediaType.APPLICATION_JSON_VALUE)
 @ConditionalOnProperty(prefix = "stellar.tianji.process",
         name = {"api.enabled", "worker.enabled", "worker-recovery.enabled"}, havingValue = "true")
+@Tag(name = "tianji-process")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianji-process",
+        entityDomainName = "天机流程与案例编排实体域",
+        interfaceGroupCode = "tianji-process")
 public class ProcessWorkerRecoveryController {
     private final ProcessWorkerRecoveryService service;
     private final TianjiProcessAccess access;
@@ -40,6 +51,8 @@ public class ProcessWorkerRecoveryController {
         this.access = Objects.requireNonNull(access, "access");
     }
 
+    @Operation(operationId = "tianji.process.workerRecovery.listFailures", summary = "List process worker failures")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiProcessPermissions.WORKER_FAILURES_API, type = ResourceType.API,
             labelPage = "tianji.process.permissions", labelKey = "api.process.workerFailures",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
@@ -51,6 +64,8 @@ public class ProcessWorkerRecoveryController {
         return noStore(service.workerFailures(actor, new GetProcessInstanceQuery(instanceId)));
     }
 
+    @Operation(operationId = "tianji.process.workerRecovery.recover", summary = "Recover failed process worker task")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiProcessPermissions.WORKER_RECOVERIES_API, type = ResourceType.API,
             labelPage = "tianji.process.permissions", labelKey = "api.process.workerRecoveries",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},

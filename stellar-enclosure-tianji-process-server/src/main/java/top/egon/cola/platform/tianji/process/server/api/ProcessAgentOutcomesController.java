@@ -1,5 +1,7 @@
 package top.egon.cola.platform.tianji.process.server.api;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
@@ -11,6 +13,8 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianji.contract.orchestration.GetProcessAgentOutcomesQuery;
 import top.egon.cola.platform.tianji.contract.orchestration.ProcessAgentOutcomePageDTO;
 import top.egon.cola.platform.tianji.process.server.bridge.ProcessLinkedAgentOutcomeQuery;
@@ -27,6 +31,13 @@ import java.util.Objects;
 @RequestMapping(path = "/api/tianji/v1/process-instances", produces = MediaType.APPLICATION_JSON_VALUE)
 @ConditionalOnProperty(prefix = "stellar.tianji.process",
         name = {"api.enabled", "agent-results.enabled", "agent-results.owner-outcomes-enabled"}, havingValue = "true")
+@Tag(name = "tianji-process")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianji-process",
+        entityDomainName = "天机流程与案例编排实体域",
+        interfaceGroupCode = "tianji-process")
 public class ProcessAgentOutcomesController {
     private final ProcessLinkedAgentOutcomeQuery query;
     private final TianjiProcessAccess access;
@@ -37,6 +48,8 @@ public class ProcessAgentOutcomesController {
         this.access = Objects.requireNonNull(access, "access");
     }
 
+    @Operation(operationId = "tianji.process.agentOutcomes.list", summary = "List linked agent outcomes for process instance")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiProcessPermissions.AGENT_OUTCOMES_API, type = ResourceType.API,
             labelPage = "tianji.process.permissions", labelKey = "api.agent.outcomes",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},

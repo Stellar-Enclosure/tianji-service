@@ -1,5 +1,7 @@
 package top.egon.cola.platform.tianji.agent.server.api;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -14,6 +16,8 @@ import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianji.agent.domain.AgentLedgerException;
 import top.egon.cola.platform.tianji.agent.recovery.TianjiHistoricalStartReceiptConfiguration.HistoricalStartReceiptHost;
 import top.egon.cola.platform.tianji.agent.server.security.TianjiServletHistoricalStartReceiptAuthority;
@@ -39,6 +43,13 @@ import static top.egon.cola.platform.tianji.agent.server.security.TianjiHistoric
 @RestController("agentHistoricalStartReceiptController")
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @ConditionalOnProperty(name = {"stellar.tianji.agent.api.enabled", "stellar.tianji.agent.storage.enabled", ENABLED}, havingValue = "true")
+@Tag(name = "tianji-agent")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianji-agent",
+        entityDomainName = "天机智能体运行时实体域",
+        interfaceGroupCode = "tianji-agent")
 public class AgentHistoricalStartReceiptController {
     private static final int MAX_BYTES = 512;
     private static final JsonMapper JSON = JsonMapper.builder()
@@ -58,6 +69,8 @@ public class AgentHistoricalStartReceiptController {
         }
     }
 
+    @Operation(operationId = "tianji.agent.toolReceipt.reconcile", summary = "Reconcile historical start tool receipt")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = RESOURCE, type = ResourceType.API, labelPage = "tianji.permissions",
             labelKey = "api.agent.toolReceiptReconcile", allowedPrincipals = PermissionManifest.PrincipalType.USER, oauthScopes = SCOPE)
     @RequiresPermissions(codes = RECONCILE)

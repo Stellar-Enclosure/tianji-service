@@ -1,5 +1,7 @@
 package top.egon.cola.platform.tianji.process.server.api;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Pattern;
@@ -19,6 +21,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianji.contract.orchestration.automation.ProcessEventCommand;
 import top.egon.cola.platform.tianji.contract.orchestration.automation.ProcessEventReceiptDTO;
 import top.egon.cola.platform.tianji.process.server.error.ProcessResourceNotFoundException;
@@ -49,6 +53,13 @@ import static top.egon.cola.platform.tianji.process.server.security.TianjiProces
 @RestController("processEventController")
 @RequestMapping(produces = MediaType.APPLICATION_JSON_VALUE)
 @ConditionalOnProperty(prefix = "stellar.tianji.process", name = {"api.enabled", "events.enabled"}, havingValue = "true")
+@Tag(name = "tianji-process")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianji-process",
+        entityDomainName = "天机流程与案例编排实体域",
+        interfaceGroupCode = "tianji-process")
 @RequiredArgsConstructor(onConstructor_ = @Autowired)
 public class ProcessEventController {
     public static final String EVENTS_PATH = "/api/tianji/v2/process-events";
@@ -60,6 +71,8 @@ public class ProcessEventController {
     @Qualifier("processEventApplicationService") private final ProcessEventApplicationService events;
     @Qualifier("processExecutionService") private final ProcessExecutionService processes;
 
+    @Operation(operationId = "tianji.process.event.ingest", summary = "Ingest external process event")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.INTERNAL)
     @PermissionResource(key = EVENT_INGEST_API, type = ResourceType.API, labelPage = LABEL_PAGE,
             labelKey = "api.event.ingest", allowedPrincipals = PrincipalType.SERVICE, oauthScopes = EVENT_INGEST_SCOPE)
     @RequiresPermissions(codes = EVENT_INGEST)
@@ -74,6 +87,8 @@ public class ProcessEventController {
         return ResponseEntity.accepted().cacheControl(CacheControl.noStore()).body(events.receive(producer, command));
     }
 
+    @Operation(operationId = "tianji.process.event.getReceipt", summary = "Get process event receipt")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = EVENT_RECEIPT_GET_API, type = ResourceType.API, labelPage = LABEL_PAGE,
             labelKey = "api.event.receipt.get", allowedPrincipals = {PrincipalType.USER, PrincipalType.SERVICE},
             oauthScopes = {EVENT_INGEST_SCOPE, READ_SCOPE, OBSERVE_SCOPE})

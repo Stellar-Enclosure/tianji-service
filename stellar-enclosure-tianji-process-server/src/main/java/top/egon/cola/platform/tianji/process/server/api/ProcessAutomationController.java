@@ -1,5 +1,7 @@
 package top.egon.cola.platform.tianji.process.server.api;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.Valid;
@@ -27,6 +29,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianji.contract.orchestration.OrchestrationErrorDTO;
 import top.egon.cola.platform.tianji.contract.orchestration.automation.AutomationInstanceDTO;
 import top.egon.cola.platform.tianji.contract.orchestration.automation.AutomationReleaseDTO;
@@ -75,6 +79,13 @@ import static top.egon.cola.platform.tianji.process.server.security.TianjiProces
 @RestController("processAutomationController")
 @RequestMapping(produces = MediaType.APPLICATION_JSON_VALUE)
 @ConditionalOnProperty(prefix = "stellar.tianji.process.api", name = "enabled", havingValue = "true")
+@Tag(name = "tianji-process")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianji-process",
+        entityDomainName = "天机流程与案例编排实体域",
+        interfaceGroupCode = "tianji-process")
 @RequiredArgsConstructor(onConstructor_ = @Autowired)
 public class ProcessAutomationController {
     public static final String VALIDATE_PATH = "/api/tianji/v2/process-model-validations";
@@ -90,6 +101,8 @@ public class ProcessAutomationController {
     @Qualifier("permissionServicePolicyGuard") private final PermissionServicePolicyGuard servicePolicies;
     @Qualifier("processExecutionService") private final ProcessExecutionService processes;
 
+    @Operation(operationId = "tianji.process.automation.startInstance", summary = "Start v2 automation process instance")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = AUTOMATION_INSTANCE_START_API, type = ResourceType.API, labelPage = PAGE,
             labelKey = "api.automation.instance.start",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
@@ -103,6 +116,8 @@ public class ProcessAutomationController {
         return noStore(processes.startAutomation(actor, command));
     }
 
+    @Operation(operationId = "tianji.process.automation.getInstance", summary = "Get v2 automation process instance")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = AUTOMATION_INSTANCE_GET_API, type = ResourceType.API, labelPage = PAGE,
             labelKey = "api.automation.instance.get",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
@@ -118,6 +133,8 @@ public class ProcessAutomationController {
         return noStore(processes.observeAutomation(observation.actor(), instanceId, observation.permit()));
     }
 
+    @Operation(operationId = "tianji.process.automation.validateModel", summary = "Validate v2 automation process draft model")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = AUTOMATION_MODEL_VALIDATE_API, type = ResourceType.API, labelPage = PAGE,
             labelKey = "api.automation.model.validate",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
@@ -131,6 +148,8 @@ public class ProcessAutomationController {
         return noStore(drafts.validate(owner, query));
     }
 
+    @Operation(operationId = "tianji.process.automation.publishRelease", summary = "Publish v2 automation process release")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = AUTOMATION_RELEASE_PUBLISH_API, type = ResourceType.API, labelPage = PAGE,
             labelKey = "api.automation.release.publish",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
@@ -186,6 +205,8 @@ public class ProcessAutomationController {
         return first.isBefore(second) ? first : second;
     }
 
+    @Operation(operationId = "tianji.process.automation.getRelease", summary = "Get v2 automation process release")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = AUTOMATION_RELEASE_GET_API, type = ResourceType.API, labelPage = PAGE,
             labelKey = "api.automation.release.get",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},

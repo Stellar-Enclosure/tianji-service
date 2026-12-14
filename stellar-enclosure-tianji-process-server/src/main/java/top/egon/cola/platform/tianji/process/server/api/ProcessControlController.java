@@ -1,5 +1,7 @@
 package top.egon.cola.platform.tianji.process.server.api;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
@@ -10,6 +12,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianji.contract.orchestration.CancelProcessCommand;
 import top.egon.cola.platform.tianji.contract.orchestration.CancelProcessResult;
 import top.egon.cola.platform.tianji.contract.orchestration.GetProcessInstanceQuery;
@@ -28,6 +32,13 @@ import java.util.Objects;
 @RestController
 @RequestMapping(path = "/api/tianji/v1/process-instances", produces = MediaType.APPLICATION_JSON_VALUE)
 @ConditionalOnProperty(prefix = "stellar.tianji.process", name = {"api.enabled", "cancellation.enabled"}, havingValue = "true")
+@Tag(name = "tianji-process")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianji-process",
+        entityDomainName = "天机流程与案例编排实体域",
+        interfaceGroupCode = "tianji-process")
 public class ProcessControlController {
     private final ProcessControlService controls;
     private final TianjiProcessAccess access;
@@ -37,6 +48,8 @@ public class ProcessControlController {
         this.access = Objects.requireNonNull(access, "access");
     }
 
+    @Operation(operationId = "tianji.process.control.get", summary = "Get process instance control snapshot")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiProcessPermissions.CONTROL_API, type = ResourceType.API,
             labelPage = "tianji.process.permissions", labelKey = "api.process.control",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
@@ -48,6 +61,8 @@ public class ProcessControlController {
         return noStore(controls.control(actor, new GetProcessInstanceQuery(instanceId)));
     }
 
+    @Operation(operationId = "tianji.process.control.cancel", summary = "Cancel process instance")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiProcessPermissions.CANCEL_API, type = ResourceType.API,
             labelPage = "tianji.process.permissions", labelKey = "api.process.cancel",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},

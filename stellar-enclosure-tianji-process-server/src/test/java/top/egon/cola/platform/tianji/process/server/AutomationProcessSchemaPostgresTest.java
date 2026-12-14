@@ -35,6 +35,7 @@ import static org.mockito.Mockito.when;
 
 @Isolated("Owns one explicitly provisioned, empty Process database")
 @Timeout(120)
+@org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "tianji.process.postgres.test.url", matches = ".+")
 class AutomationProcessSchemaPostgresTest {
     private static final String SCHEMA = "tianji_process";
     private static final String HISTORY = SCHEMA + ".tianji_process_schema_history";

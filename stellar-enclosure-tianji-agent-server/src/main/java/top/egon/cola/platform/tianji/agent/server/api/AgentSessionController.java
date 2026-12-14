@@ -1,5 +1,7 @@
 package top.egon.cola.platform.tianji.agent.server.api;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
@@ -10,6 +12,8 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianji.agent.application.session.AgentSessionManager;
 import top.egon.cola.platform.tianji.agent.server.security.TianjiAgentAccess;
 import top.egon.cola.platform.tianji.agent.server.security.TianjiAgentPermissions;
@@ -28,6 +32,13 @@ import java.util.Objects;
 @RestController
 @RequestMapping(path = "/api/tianji/v1/agent-sessions", produces = MediaType.APPLICATION_JSON_VALUE)
 @ConditionalOnProperty(prefix = "stellar.tianji.agent.api", name = "enabled", havingValue = "true")
+@Tag(name = "tianji-agent")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianji-agent",
+        entityDomainName = "天机智能体运行时实体域",
+        interfaceGroupCode = "tianji-agent")
 public class AgentSessionController {
     private final AgentSessionManager sessions;
     private final TianjiAgentAccess access;
@@ -37,6 +48,8 @@ public class AgentSessionController {
         this.access = Objects.requireNonNull(access, "access");
     }
 
+    @Operation(operationId = "tianji.agent.session.create", summary = "Create agent session")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.SESSION_CREATE_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.session.create",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
@@ -48,6 +61,8 @@ public class AgentSessionController {
         return noStore(sessions.create(actor, new CreateAgentSessionCommand(sessionId)));
     }
 
+    @Operation(operationId = "tianji.agent.session.get", summary = "Get agent session detail")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.SESSION_GET_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.session.get",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
@@ -59,6 +74,8 @@ public class AgentSessionController {
         return noStore(sessions.get(actor, new GetAgentSessionQuery(sessionId)));
     }
 
+    @Operation(operationId = "tianji.agent.session.list", summary = "List agent sessions")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.SESSION_LIST_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.session.list",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
@@ -69,6 +86,8 @@ public class AgentSessionController {
         return noStore(sessions.list(access.require(TianjiAgentPermissions.SESSION_LIST_API).actor()));
     }
 
+    @Operation(operationId = "tianji.agent.session.delete", summary = "Delete agent session")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.SESSION_DELETE_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.session.delete",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},

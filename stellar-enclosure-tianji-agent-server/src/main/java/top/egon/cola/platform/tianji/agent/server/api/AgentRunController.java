@@ -1,5 +1,7 @@
 package top.egon.cola.platform.tianji.agent.server.api;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.beans.factory.ObjectProvider;
@@ -15,6 +17,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianji.agent.domain.AgentLedgerException;
 import top.egon.cola.platform.tianji.agent.infrastructure.persistence.AgentLedgerService;
 import top.egon.cola.platform.tianji.agent.server.security.TianjiAgentAccess;
@@ -41,6 +45,13 @@ import java.util.Set;
 @RestController
 @RequestMapping(path = "/api/tianji/v1/agent-runs", produces = MediaType.APPLICATION_JSON_VALUE)
 @ConditionalOnProperty(prefix = "stellar.tianji.agent.api", name = "enabled", havingValue = "true")
+@Tag(name = "tianji-agent")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianji-agent",
+        entityDomainName = "天机智能体运行时实体域",
+        interfaceGroupCode = "tianji-agent")
 public class AgentRunController {
     private static final Set<String> CORRELATION_FILTER = Set.of("correlationId", "fromInclusive", "toExclusive");
     private static final Set<String> CORRELATION_PARAMETERS = Set.of("correlationId", "fromInclusive", "toExclusive", "cursor");
@@ -70,6 +81,8 @@ public class AgentRunController {
         if (enabled && this.executionGrants == null) throw new IllegalStateException("TIANJI_EXECUTION_GRANT_ISSUER_REQUIRED");
     }
 
+    @Operation(operationId = "tianji.agent.run.start", summary = "Start agent run")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.START_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.agent.start",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
@@ -82,6 +95,8 @@ public class AgentRunController {
         return ResponseEntity.accepted().cacheControl(CacheControl.noStore()).body(start(authorized, command));
     }
 
+    @Operation(operationId = "tianji.agent.run.startWithSession", summary = "Start session-backed agent run")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.SESSION_START_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.agent.startSession",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
@@ -94,6 +109,8 @@ public class AgentRunController {
         return ResponseEntity.accepted().cacheControl(CacheControl.noStore()).body(start(authorized, command));
     }
 
+    @Operation(operationId = "tianji.agent.run.list", summary = "List agent runs")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.LIST_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.agent.list",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
@@ -118,6 +135,8 @@ public class AgentRunController {
         return noStore(ledger.listByCorrelation(actor, query));
     }
 
+    @Operation(operationId = "tianji.agent.run.get", summary = "Get agent run status")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.GET_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.agent.get",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
@@ -129,6 +148,8 @@ public class AgentRunController {
         return noStore(ledger.get(actor, new GetAgentRunQuery(runId)));
     }
 
+    @Operation(operationId = "tianji.agent.run.result", summary = "Get agent run execution result")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.RESULT_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.agent.result",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
@@ -143,6 +164,8 @@ public class AgentRunController {
         return noStore(result);
     }
 
+    @Operation(operationId = "tianji.agent.run.cancel", summary = "Cancel agent run")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiAgentPermissions.CANCEL_API, type = ResourceType.API,
             labelPage = "tianji.permissions", labelKey = "api.agent.cancel",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},

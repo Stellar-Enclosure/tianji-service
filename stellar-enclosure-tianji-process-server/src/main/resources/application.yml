@@ -30,6 +30,25 @@ flowable:
 egon:
   cola:
     component:
+      yuheng:
+        openapi:
+          enabled: ${YUHENG_OPENAPI_REPORTING_ENABLED:false}
+          published-groups:
+            - tianji-process
+          biz-code: ${TIANJI_PROCESS_RESOURCE_BIZ_CODE:xingyuan}
+          application-code: ${TIANJI_PROCESS_RESOURCE_APP_CODE:tianji-process-server}
+          application-name: ${TIANJI_PROCESS_APPLICATION_NAME:Tianji Process Server}
+          env: ${DEPLOYMENT_ENV:local}
+          namespace: ${DEPLOYMENT_NAMESPACE:default}
+          resource-uri: ${TIANJI_PROCESS_RESOURCE_URI:}
+          artifact-version: ${TIANJI_PROCESS_ARTIFACT_VERSION:0.0.1}
+          build-id: ${TIANJI_PROCESS_BUILD_ID:local}
+          reporting:
+            admin-base-url: ${YUHENG_ADMIN_BASE_URL:}
+            access-key: ${YUHENG_REPORT_ACCESS_KEY:}
+            secret-key: ${YUHENG_REPORT_SECRET_KEY:}
+            ca-cert-file: ${YUHENG_REPORT_CA_CERT_FILE:}
+            fail-fast: ${YUHENG_OPENAPI_REPORT_FAIL_FAST:false}
       dtp:
         enabled: ${DTP_ENABLED:false}
         spring-default-executor:

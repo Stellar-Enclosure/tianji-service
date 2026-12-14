@@ -1,5 +1,7 @@
 package top.egon.cola.platform.tianji.process.server.api;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
@@ -12,6 +14,8 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianji.contract.orchestration.ProcessMigrationPreflightDTO;
 import top.egon.cola.platform.tianji.contract.orchestration.ProcessMigrationPreflightDTO.Status;
 import top.egon.cola.platform.tianji.process.server.execution.ProcessMigrationPreflightService;
@@ -32,6 +36,13 @@ import java.util.Set;
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @ConditionalOnProperty(prefix = "stellar.tianji.process",
         name = {"api.enabled", "migration-preflight.enabled", "migration-preflight.http-enabled"}, havingValue = "true")
+@Tag(name = "tianji-process")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianji-process",
+        entityDomainName = "天机流程与案例编排实体域",
+        interfaceGroupCode = "tianji-process")
 public class ProcessMigrationPreflightController {
     private static final Set<String> PARAMETERS = Set.of("targetReleaseVersion", "expectedTargetManifestSha256");
 
@@ -44,6 +55,8 @@ public class ProcessMigrationPreflightController {
         this.access = Objects.requireNonNull(access, "access");
     }
 
+    @Operation(operationId = "tianji.process.migrationPreflight.get", summary = "Inspect process instance migration preflight")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PermissionResource(key = TianjiProcessPermissions.MIGRATION_PREFLIGHT_API, type = ResourceType.API,
             labelPage = "tianji.process.permissions", labelKey = "api.process.migrationPreflight",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},

@@ -288,6 +288,9 @@ class AgentRecoveryDispositionEvidenceTest {
         }
 
         private Object jdbcCall(InvocationOnMock invocation) throws SQLException {
+            String name = invocation.getMethod().getName();
+            if ("getDataSource".equals(name)) return source;
+            if (name.startsWith("set")) return null;
             assertTrue(TransactionSynchronizationManager.hasResource(source));
             assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
             assertFalse(TransactionSynchronizationManager.isCurrentTransactionReadOnly());

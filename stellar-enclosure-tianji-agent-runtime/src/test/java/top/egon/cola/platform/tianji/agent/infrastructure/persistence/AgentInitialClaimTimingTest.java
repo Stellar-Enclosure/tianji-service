@@ -49,6 +49,20 @@ class AgentInitialClaimTimingTest {
     private static final Instant CLAIM_RECORDED = CREATED.plusSeconds(8).plusNanos(1_000);
     private static final Instant DEADLINE = CREATED.plusSeconds(60);
     private static final String WORKER = "worker";
+    private static final AgentJsonCodec CODEC = new AgentJsonCodec();
+    private static final top.egon.cola.platform.tianji.contract.agent.AgentDefinitionSpecDTO EXPENSE_DEF =
+            new top.egon.cola.platform.tianji.contract.agent.AgentDefinitionSpecDTO(
+                    "expense", 1, "CONFIG", null, "1", "1",
+                    new top.egon.cola.platform.tianji.contract.agent.DefinitionDependenciesDTO(
+                            List.of(), List.of(), List.of(), "route", "policy"),
+                    ContextSnapshotFixtures.POLICY, java.util.Map.of());
+    private static final String EXPENSE_DEF_HASH = CODEC.definitionHash(EXPENSE_DEF);
+    private static final String EXPENSE_DEF_SPEC = CODEC.write(EXPENSE_DEF, AgentJsonCodec.MAX_SNAPSHOT_BYTES);
+    private static final String EXPENSE_SNAPSHOT = CODEC.write(
+            new top.egon.cola.platform.tianji.agent.domain.AgentExecutionSnapshot(
+                    EXPENSE_DEF, EXPENSE_DEF_HASH, ContextSnapshotFixtures.POLICY,
+                    new top.egon.cola.platform.tianji.contract.agent.AgentInputDTO("private-input", null, null), null),
+            AgentJsonCodec.MAX_SNAPSHOT_BYTES);
 
     @Test
     void observes_first_claim_using_existing_clock_after_outer_commit() throws SQLException {
@@ -166,6 +180,9 @@ class AgentInitialClaimTimingTest {
         }
 
         private Object jdbcCall(InvocationOnMock invocation) throws SQLException {
+            String name = invocation.getMethod().getName();
+            if ("getDataSource".equals(name)) return source;
+            if (name.startsWith("set")) return null;
             assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
             assertTrue(TransactionSynchronizationManager.hasResource(source));
             var args = invocation.getRawArguments();
@@ -178,6 +195,13 @@ class AgentInitialClaimTimingTest {
                         calls.add("owned-run");
                         assertArrayEquals(new Object[]{42L, "USER", OWNER.issuerFingerprint(), "owner", RUN.runId()}, bind);
                         yield List.of(mapper.mapRow(runRow(false), 0));
+                    }
+                    if (sql.contains("FROM tianji_agent.agent_definition_version")) {
+                        var defRow = mock(ResultSet.class);
+                        when(defRow.getString("content_sha256")).thenReturn(EXPENSE_DEF_HASH);
+                        when(defRow.getString("specification")).thenReturn(EXPENSE_DEF_SPEC);
+                        when(defRow.getTimestamp("created_at")).thenReturn(Timestamp.from(CREATED));
+                        yield List.of(mapper.mapRow(defRow, 0));
                     }
                     calls.add("claim");
                     assertTrue(sql.contains("status = 'QUEUED' AND cancel_requested_at IS NULL"));
@@ -217,6 +241,7 @@ class AgentInitialClaimTimingTest {
             when(row.getTimestamp("deadline_at")).thenReturn(Timestamp.from(DEADLINE));
             when(row.getTimestamp("lease_expires_at")).thenReturn(claimed ? Timestamp.from(CREATED.plusSeconds(38)) : null);
             when(row.getLong("lease_epoch")).thenReturn(claimed ? previousAttempt + 1L : previousAttempt);
+            when(row.getString("execution_snapshot")).thenReturn(EXPENSE_SNAPSHOT);
             return row;
         }
 
