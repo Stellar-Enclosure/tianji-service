@@ -90,6 +90,10 @@ class ProcessStorageConfigurationTest {
                     assertEquals(1, context.getBeanNamesForType(ObjectMapper.class).length);
                     assertSame(outbox, context.getBeanProvider(ObjectMapper.class).getIfUnique());
                     assertSame(outbox, context.getBean(IdentityMapperConsumer.class).mapper());
+                    assertEquals("\"2026-11-14T08:00:00.123456Z\"",
+                            outbox.writeValueAsString(java.time.Instant.parse("2026-11-14T08:00:00.123456Z")));
+                    assertEquals("\"PT30S\"",
+                            outbox.writeValueAsString(java.time.Duration.ofSeconds(30)));
                 });
     }
 

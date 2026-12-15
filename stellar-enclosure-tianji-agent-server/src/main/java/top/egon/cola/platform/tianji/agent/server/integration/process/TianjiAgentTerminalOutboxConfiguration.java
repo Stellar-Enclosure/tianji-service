@@ -1,6 +1,7 @@
 package top.egon.cola.platform.tianji.agent.server.integration.process;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -48,7 +49,11 @@ public class TianjiAgentTerminalOutboxConfiguration {
     @Bean({"tianjiAgentOutboxObjectMapper", "jacksonObjectMapper"})
     @ConditionalOnProperty(name = ENABLED, havingValue = "true")
     @ConditionalOnMissingBean(ObjectMapper.class)
-    ObjectMapper tianjiAgentOutboxObjectMapper() { return new ObjectMapper().findAndRegisterModules(); }
+    ObjectMapper tianjiAgentOutboxObjectMapper() {
+        return new ObjectMapper().findAndRegisterModules()
+                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS,
+                        SerializationFeature.WRITE_DURATIONS_AS_TIMESTAMPS);
+    }
 
     @Bean("tianjiAgentTerminalEventPublisher")
     @ConditionalOnProperty(name = ENABLED, havingValue = "true")

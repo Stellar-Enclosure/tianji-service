@@ -72,6 +72,10 @@ class OutboxAgentTerminalEventPublisherTest {
                         assertSame(fallback, context.getBean(IdentityMapperConsumer.class).mapper());
                         assertSame(fallback, context.getBeanProvider(ObjectMapper.class).getIfUnique());
                         assertEquals(1, context.getBeansOfType(ObjectMapper.class).size());
+                        assertEquals("\"2026-11-14T08:00:00.123456Z\"",
+                                fallback.writeValueAsString(Instant.parse("2026-11-14T08:00:00.123456Z")));
+                        assertEquals("\"PT30S\"",
+                                fallback.writeValueAsString(java.time.Duration.ofSeconds(30)));
                         verify(verifier.constructed().getFirst()).verifyLinked();
                         verify(handler).validateDestination("process-destination");
                     });

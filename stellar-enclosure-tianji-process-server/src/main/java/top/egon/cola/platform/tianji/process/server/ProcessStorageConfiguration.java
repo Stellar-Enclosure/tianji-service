@@ -1,6 +1,7 @@
 package top.egon.cola.platform.tianji.process.server;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import org.flowable.cmmn.spring.SpringCmmnEngineConfiguration;
 import org.flowable.common.engine.impl.AbstractEngineConfiguration;
 import org.flowable.common.engine.impl.EngineConfigurator;
@@ -120,7 +121,9 @@ public class ProcessStorageConfiguration {
     @Bean({"outboxObjectMapper", "jacksonObjectMapper"})
     @ConditionalOnMissingBean(ObjectMapper.class)
     ObjectMapper outboxObjectMapper() {
-        return new ObjectMapper().findAndRegisterModules();
+        return new ObjectMapper().findAndRegisterModules()
+                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS,
+                        SerializationFeature.WRITE_DURATIONS_AS_TIMESTAMPS);
     }
 
     EngineConfigurationConfigurer<SpringProcessEngineConfiguration> processStorageGuard(

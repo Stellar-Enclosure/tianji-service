@@ -1,6 +1,7 @@
 package top.egon.cola.platform.tianji.agent.server.integration.memory;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
@@ -66,7 +67,11 @@ public class TianjiMemoryConfiguration {
 
     @Bean({"tianjiMemoryOutboxMapper", "jacksonObjectMapper"})
     @ConditionalOnMissingBean(ObjectMapper.class)
-    ObjectMapper tianjiMemoryOutboxMapper() { return new ObjectMapper().findAndRegisterModules(); }
+    ObjectMapper tianjiMemoryOutboxMapper() {
+        return new ObjectMapper().findAndRegisterModules()
+                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS,
+                        SerializationFeature.WRITE_DURATIONS_AS_TIMESTAMPS);
+    }
 
     @Bean
     @ConditionalOnMissingBean(VersionedMemoryEmbeddingModel.class)
