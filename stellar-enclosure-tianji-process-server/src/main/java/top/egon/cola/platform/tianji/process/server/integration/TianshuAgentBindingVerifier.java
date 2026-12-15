@@ -14,6 +14,7 @@ import top.egon.cola.platform.tianji.contract.orchestration.automation.AgentTask
 import top.egon.cola.platform.tianji.contract.orchestration.automation.AutomationModelSourceVO;
 import top.egon.cola.platform.tianji.contract.orchestration.automation.AutomationNodeBindingVO;
 import top.egon.cola.platform.tianji.process.server.error.ProcessConflictException;
+import top.egon.cola.platform.tianji.process.server.release.SelfDeclaredAutomationDependencies;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -49,6 +50,14 @@ public class TianshuAgentBindingVerifier {
         Map<String, AgentTaskBindingVO.TemplateRefVO> distinctRefs = extractAgentTemplateRefs(source.nodeBindings());
         if (distinctRefs.isEmpty()) {
             // Pure deterministic BPMN/DMN/HUMAN workflows never invoke Tianshu SI remote verification.
+            return;
+        }
+
+        boolean selfDeclared = environment.getProperty(
+                SelfDeclaredAutomationDependencies.PROPERTY, Boolean.class, Boolean.FALSE);
+        if (selfDeclared && !Boolean.TRUE.equals(environment.getProperty(PROP_STRICT, Boolean.class))) {
+            log.info("Skipping Tianshu SI remote verification for definitionKey={} tenant={}: self-declared dependencies enabled",
+                    definitionKey, tenantId);
             return;
         }
 

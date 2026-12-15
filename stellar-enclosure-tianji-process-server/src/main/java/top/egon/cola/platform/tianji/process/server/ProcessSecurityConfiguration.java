@@ -62,6 +62,7 @@ import top.egon.cola.platform.tianji.process.server.release.AutomationActivation
 import top.egon.cola.platform.tianji.process.server.release.AutomationAdmissionAuthority;
 import top.egon.cola.platform.tianji.process.server.release.AutomationReleaseStore;
 import top.egon.cola.platform.tianji.process.server.release.AutomationReleaseTrustVerifier;
+import top.egon.cola.platform.tianji.process.server.release.SelfDeclaredAutomationDependencies;
 import top.egon.cola.platform.tianji.process.server.api.ProcessStartReceiptController;
 import top.egon.cola.platform.tianji.process.server.decision.ProcessDecisionService;
 import top.egon.cola.platform.tianji.process.server.execution.AutomationInstanceConverter;
@@ -749,14 +750,22 @@ public class ProcessSecurityConfiguration {
         @Bean("automationReleaseDependencies")
         @ConditionalOnMissingBean(name = "automationReleaseDependencies")
         AutomationReleaseStore.DependencyResolver automationReleaseDependencies(
-                @Qualifier("workerTopicRegistry") ObjectProvider<WorkerTopicRegistry> workers) {
+                @Qualifier("workerTopicRegistry") ObjectProvider<WorkerTopicRegistry> workers,
+                Environment environment) {
             return new AutomationReleaseStore.DependencyResolver() {
                 @Override
                 public DependencySnapshotVO resolve(ProcessActor actor, AutomationModelSourceVO source) {
+                    boolean selfDeclared = environment.getProperty(
+                            SelfDeclaredAutomationDependencies.PROPERTY, Boolean.class, false);
                     var registry = workers.getIfAvailable();
-                    if (registry == null) return DependencySnapshotVO.empty(actor.tenantId());
-                    return new DependencySnapshotVO(actor.tenantId(), registry.automationReleaseRegistrations(actor.tenantId()),
-                            Map.of(), Set.of(), Map.of(), Map.of());
+                    var registeredWorkers = registry == null
+                            ? Map.<AutomationModelValidator.VersionedRefVO, AutomationModelValidator.WorkerRegistrationVO>of()
+                            : registry.automationReleaseRegistrations(actor.tenantId());
+                    if (registry == null && !selfDeclared) {
+                        return DependencySnapshotVO.empty(actor.tenantId());
+                    }
+                    return SelfDeclaredAutomationDependencies.resolveSnapshot(
+                            actor, source, registeredWorkers, selfDeclared);
                 }
 
                 @Override
@@ -764,6 +773,39 @@ public class ProcessSecurityConfiguration {
                     return resolve(actor, source).equals(snapshot);
                 }
             };
+        }
+
+        @Bean("selfDeclaredAutomationDependencies")
+        @ConditionalOnProperty(name = SelfDeclaredAutomationDependencies.PROPERTY, havingValue = "true")
+        SelfDeclaredAutomationDependencies selfDeclaredAutomationDependencies() {
+            return new SelfDeclaredAutomationDependencies();
+        }
+
+        @Bean("automationReleaseTrustAuthority")
+        @Lazy
+        @ConditionalOnMissingBean(name = "automationReleaseTrustAuthority")
+        @ConditionalOnProperty(name = SelfDeclaredAutomationDependencies.PROPERTY, havingValue = "true")
+        AutomationReleaseTrustVerifier.TrustAuthority selfDeclaredAutomationReleaseTrustAuthority(
+                @Qualifier("selfDeclaredAutomationDependencies") SelfDeclaredAutomationDependencies selfDeclared,
+                @Qualifier("automationReleaseDependencies") AutomationReleaseStore.DependencyResolver dependencyResolver,
+                ProcessEngine engine) {
+            var jdbc = new JdbcTemplate(processDraftTransactionManager(processConfiguration(engine)).getDataSource());
+            jdbc.setQueryTimeout(5);
+            return (query, release) -> selfDeclared.observeTrust(query, release, dependencyResolver, jdbc);
+        }
+
+        @Bean("automationAdmissionAuthority")
+        @Lazy
+        @ConditionalOnMissingBean(name = "automationAdmissionAuthority")
+        @ConditionalOnProperty(name = SelfDeclaredAutomationDependencies.PROPERTY, havingValue = "true")
+        AutomationAdmissionAuthority selfDeclaredAutomationAdmissionAuthority(
+                @Qualifier("selfDeclaredAutomationDependencies") SelfDeclaredAutomationDependencies selfDeclared,
+                @Qualifier("automationReleaseStore") AutomationReleaseStore releases,
+                @Qualifier("automationReleaseDependencies") AutomationReleaseStore.DependencyResolver dependencyResolver,
+                ProcessEngine engine) {
+            var jdbc = new JdbcTemplate(processDraftTransactionManager(processConfiguration(engine)).getDataSource());
+            jdbc.setQueryTimeout(5);
+            return query -> selfDeclared.observeAdmission(query, releases, dependencyResolver, jdbc);
         }
 
         @Bean("processDraftTransactionTemplate")

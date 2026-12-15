@@ -48,6 +48,7 @@ import top.egon.cola.platform.tianji.process.server.release.AutomationReleaseSto
 import top.egon.cola.platform.tianji.process.server.release.AutomationReleaseStore.ImmutableReleaseVO;
 import top.egon.cola.platform.tianji.process.server.release.AutomationReleaseStore.PreparedDescriptorVO;
 import top.egon.cola.platform.tianji.process.server.release.ProcessReleaseService;
+import top.egon.cola.platform.tianji.process.server.release.SelfDeclaredAutomationDependencies;
 import top.egon.cola.platform.tianji.process.server.release.draft.ProcessDraftStore.ReadLockEnum;
 import top.egon.cola.platform.tianji.process.server.release.taxonomy.ProcessTaxonomyService;
 
@@ -239,7 +240,9 @@ public class ProcessDraftService {
             codec.canonicalContent(AutomationReleaseStore.copyContent(source));
             return new PublicationPreparationVO(automation.prepare(compiler.compile(validated)), snapshot);
         } catch (InvalidAutomationModelException invalid) {
-            if (invalid.issues().stream().anyMatch(issue -> "UNVERIFIED_WORKER_CAPABILITY".equals(issue.code())
+            boolean selfDeclared = environment != null
+                    && environment.getProperty(SelfDeclaredAutomationDependencies.PROPERTY, Boolean.class, false);
+            if (!selfDeclared && invalid.issues().stream().anyMatch(issue -> "UNVERIFIED_WORKER_CAPABILITY".equals(issue.code())
                     || "UNVERIFIED_AGENT_TEMPLATE".equals(issue.code()) || "UNVERIFIED_AGENT_CONFIGURATION".equals(issue.code())
                     || "UNVERIFIED_HUMAN_BINDING".equals(issue.code()) || "UNVERIFIED_EVENT_ROUTE".equals(issue.code()))) {
                 throw new IllegalStateException("Automation publication dependency evidence is unavailable");
