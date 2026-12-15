@@ -58,9 +58,14 @@ public final class ProcessApiSchemaVerifier {
     private static final String AUTOMATION_SHA256 = "8347e8909e893f7b83ea4adf5c9bcfd213ed5044e2419dd0d250da884fe9f4b7";
     private static final String EVENT_FILE = "V15__add_process_event_inbox.sql";
     private static final String EVENT_SHA256 = "b57d04a92bfe086810addf724ca889c943b383225c211be186de086cacb960bc";
+    private static final String TAXONOMY_FILE = "V16__add_process_groups_and_types.sql";
+    private static final String TAXONOMY_SHA256 = "32e131f9a63f14789c099fa2f0d8928e63bcee9361e8dd834ec7a77d1baa79c8";
     private static final String INSTANCE_BINDING = "tianji_process_instance_binding";
     private static final String EVENT_INBOX = "tianji_process_event_inbox";
     private static final String EVENT_SUBSCRIPTION = "tianji_process_event_subscription";
+    private static final String PROCESS_GROUP = "tianji_process_group";
+    private static final String PROCESS_TYPE = "tianji_process_type";
+    private static final String DEFINITION_CATALOG = "tianji_process_definition_catalog";
     private static final List<String> BASE_MIGRATION_FILES = List.of("V1__create_process_release_store.sql",
             "V2__add_decision_receipt_result.sql", "V3__bind_process_receipts_to_issuer.sql", "V4__add_worker_lease_receipts.sql",
             "V5__add_agent_dispatch_intent.sql", "V6__add_agent_result_inbox.sql", "V7__add_human_task_receipts.sql");
@@ -68,8 +73,11 @@ public final class ProcessApiSchemaVerifier {
             "tianji_process_automation_release", 13, "tianji_process_draft", 20, "tianji_process_draft_command", 10,
             "tianji_process_automation_activation", 21, INSTANCE_BINDING, 20, "tianji_process_node_execution", 37);
     private static final Map<String, Integer> EVENT_TABLES = Map.of(EVENT_INBOX, 30, EVENT_SUBSCRIPTION, 17);
+    private static final Map<String, Integer> TAXONOMY_TABLES = Map.of(
+            PROCESS_GROUP, 9, PROCESS_TYPE, 10, DEFINITION_CATALOG, 7);
     private static final Set<String> AUTOMATION_MUTABLE_TABLES = Set.of(
-            "tianji_process_draft", "tianji_process_node_execution", EVENT_INBOX, EVENT_SUBSCRIPTION);
+            "tianji_process_draft", "tianji_process_node_execution", EVENT_INBOX, EVENT_SUBSCRIPTION,
+            PROCESS_GROUP, PROCESS_TYPE, DEFINITION_CATALOG);
     private static final String DISPATCH = "tianji_process_agent_dispatch";
     private final JdbcTemplate jdbc;
     private final DataSource source;
@@ -95,15 +103,20 @@ public final class ProcessApiSchemaVerifier {
 
     /** Checks the automation catalog on either verified migration prefix. */
     public void verifyAutomationV14() {
-        verifyAutomationStorage(false);
+        verifyAutomationStorage(false, false);
     }
 
     /** Checks the event writer’s pre-provisioned storage and exact V15 catalog. */
     public void verifyEventsV15() {
-        verifyAutomationStorage(true);
+        verifyAutomationStorage(true, false);
     }
 
-    private void verifyAutomationStorage(boolean requireEvents) {
+    /** Checks the process taxonomy writer and reader’s pre-provisioned V16 catalog. */
+    public void verifyTaxonomyV16() {
+        verifyAutomationStorage(false, true);
+    }
+
+    private void verifyAutomationStorage(boolean requireEvents, boolean requireTaxonomy) {
         if (TransactionSynchronizationManager.isActualTransactionActive()) throw invalid();
         var transaction = new TransactionTemplate(new DataSourceTransactionManager(source));
         transaction.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
@@ -119,7 +132,7 @@ public final class ProcessApiSchemaVerifier {
                         """, Boolean.class))) throw invalid();
                 jdbc.queryForObject("SELECT pg_catalog.set_config('search_path', ?, true)", String.class,
                         "pg_catalog," + schema + ",pg_temp");
-                boolean eventsInstalled = verifyAutomationHistory(requireEvents);
+                boolean eventsInstalled = verifyAutomationHistory(requireEvents, requireTaxonomy);
                 verify();
                 var catalogs = tableContracts(automationMigration(), AUTOMATION_TABLES, true);
                 for (var entry : catalogs.entrySet()) {
@@ -138,9 +151,15 @@ public final class ProcessApiSchemaVerifier {
                         verifyAutomationCatalog(entry.getKey(), entry.getValue(), entry.getValue().keys());
                     }
                 }
+                if (requireTaxonomy) {
+                    for (var entry : tableContracts(taxonomyMigration(), TAXONOMY_TABLES, true).entrySet()) {
+                        verifyAutomationCatalog(entry.getKey(), entry.getValue(), entry.getValue().keys());
+                    }
+                }
             });
         } catch (DataAccessException | TransactionException failure) {
-            throw new IllegalStateException(requireEvents ? "Process event storage schema verification failed"
+            throw new IllegalStateException(requireTaxonomy ? "Process taxonomy storage schema verification failed"
+                    : requireEvents ? "Process event storage schema verification failed"
                     : "Process automation storage schema verification failed", failure);
         }
     }
@@ -162,7 +181,7 @@ public final class ProcessApiSchemaVerifier {
         if (constraint.find() || !indexes.isEmpty() || keys.size() != previousSize + 1) throw invalid();
     }
 
-    private boolean verifyAutomationHistory(boolean requireEvents) {
+    private boolean verifyAutomationHistory(boolean requireEvents, boolean requireTaxonomy) {
         var installed = jdbc.query("SELECT installed_rank,version,type,script,success,checksum FROM ONLY \"" + schema + "\".tianji_process_schema_history "
                         + "ORDER BY installed_rank",
                 (rs, row) -> new AutomationHistoryRowVO(rs.getInt("installed_rank"), new CaseVersion(rs.getString("version"), rs.getString("type"), rs.getString("script"),
@@ -170,9 +189,13 @@ public final class ProcessApiSchemaVerifier {
         var expected = new ArrayList<>(BASE_MIGRATION_FILES);
         expected.addAll(List.of(CASE_FILE, CANCEL_FILE, RECOVERY_FILE, CANDIDATE_REVIEW_FILE, PLATFORM_ACTIVATION_FILE,
                 GOVERNED_START_FILE, AUTOMATION_FILE));
-        boolean eventsInstalled = installed.size() == expected.size() + 1;
+        boolean eventsInstalled = installed.size() >= expected.size() + 1;
         if (eventsInstalled) expected.add(EVENT_FILE);
-        if (installed.size() != expected.size() || requireEvents && !eventsInstalled) throw invalid();
+        boolean taxonomyInstalled = installed.size() == expected.size() + 1;
+        if (taxonomyInstalled) expected.add(TAXONOMY_FILE);
+        if (installed.size() != expected.size()
+                || (requireEvents || requireTaxonomy) && !eventsInstalled
+                || requireTaxonomy && !taxonomyInstalled) throw invalid();
         for (int index = 0; index < installed.size(); index++) {
             var migration = installed.get(index);
             if (migration.installedRank() != index + 1) throw invalid();
@@ -185,6 +208,7 @@ public final class ProcessApiSchemaVerifier {
         platformActivationMigration();
         governedStartMigration();
         if (eventsInstalled) eventMigration();
+        if (taxonomyInstalled) taxonomyMigration();
         if (!Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT c.relpersistence='p' AND NOT c.relispartition AND NOT c.relrowsecurity AND NOT c.relforcerowsecurity
                     AND NOT pg_has_role(c.relowner,'MEMBER')
@@ -434,7 +458,7 @@ public final class ProcessApiSchemaVerifier {
                 (rs, row) -> new CaseVersion(rs.getString("version"), rs.getString("type"), rs.getString("script"), rs.getBoolean("success"),
                         rs.getObject("checksum") == null ? null : rs.getInt("checksum")));
         var files = List.of(CASE_FILE, CANCEL_FILE, RECOVERY_FILE, CANDIDATE_REVIEW_FILE, PLATFORM_ACTIVATION_FILE,
-                GOVERNED_START_FILE, AUTOMATION_FILE, EVENT_FILE);
+                GOVERNED_START_FILE, AUTOMATION_FILE, EVENT_FILE, TAXONOMY_FILE);
         if (versions.size() > files.size()) throw invalid();
         for (int index = 0; index < versions.size(); index++) {
             var version = versions.get(index);
@@ -449,6 +473,7 @@ public final class ProcessApiSchemaVerifier {
                 case "13" -> governedStartMigration();
                 case "14" -> automationMigration();
                 case "15" -> eventMigration();
+                case "16" -> taxonomyMigration();
                 default -> throw invalid();
             }
         }
@@ -463,6 +488,8 @@ public final class ProcessApiSchemaVerifier {
     private static String automationMigration() { return exactAutomationMigration(AUTOMATION_FILE, AUTOMATION_SHA256); }
 
     private static String eventMigration() { return exactAutomationMigration(EVENT_FILE, EVENT_SHA256); }
+
+    private static String taxonomyMigration() { return exactAutomationMigration(TAXONOMY_FILE, TAXONOMY_SHA256); }
 
     private static String exactAutomationMigration(String file, String sha256) {
         try (var input = ProcessApiSchemaVerifier.class.getResourceAsStream("/db/tianji-process/" + file)) {

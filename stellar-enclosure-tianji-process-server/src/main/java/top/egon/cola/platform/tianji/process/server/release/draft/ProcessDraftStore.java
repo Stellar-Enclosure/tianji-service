@@ -7,6 +7,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.validation.annotation.Validated;
 import top.egon.cola.platform.tianji.contract.orchestration.automation.draft.DraftSummaryDTO.StateEnum;
 import top.egon.cola.platform.tianji.process.server.identity.ProcessActor;
+import top.egon.cola.platform.tianji.process.server.release.taxonomy.ProcessTaxonomyStore;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -32,6 +33,7 @@ public class ProcessDraftStore {
     private final JdbcTemplate jdbc;
     private final String table;
     private final String releases;
+    private final String catalog;
 
     /** The explicitly named Process configuration factory supplies an isolated template and exact schema. */
     public ProcessDraftStore(JdbcTemplate jdbc, String schema) {
@@ -39,6 +41,7 @@ public class ProcessDraftStore {
         if (schema == null || !schema.matches("[a-z_][a-z0-9_]{0,62}")) throw new IllegalArgumentException("Invalid Process schema");
         this.table = schema + ".tianji_process_draft";
         this.releases = schema + ".tianji_process_automation_release";
+        this.catalog = schema + ".tianji_process_definition_catalog";
     }
 
     public Instant now() {
@@ -71,7 +74,13 @@ public class ProcessDraftStore {
 
     public List<ProcessDraftBO> list(@NotNull ProcessActor owner, String definitionKey, @NotNull StateEnum state,
                                     @NotNull Instant ceiling, Instant beforeCreatedAt, String beforeId, int limit) {
-        var sql = new StringBuilder("SELECT ").append(SUMMARY).append(" FROM ").append(table)
+        return list(owner, definitionKey, state, null, null, ceiling, beforeCreatedAt, beforeId, limit);
+    }
+
+    public List<ProcessDraftBO> list(@NotNull ProcessActor owner, String definitionKey, @NotNull StateEnum state,
+                                    String groupCode, String typeCode,
+                                    @NotNull Instant ceiling, Instant beforeCreatedAt, String beforeId, int limit) {
+        var sql = new StringBuilder("SELECT ").append(SUMMARY).append(" FROM ").append(table).append(" d")
                 .append(" WHERE ").append(OWNER).append(" AND state=? AND created_at<=?");
         var arguments = new ArrayList<Object>(Arrays.asList(actor(owner)));
         arguments.add(state.name());
@@ -79,6 +88,30 @@ public class ProcessDraftStore {
         if (definitionKey != null) {
             sql.append(" AND definition_key=?");
             arguments.add(definitionKey);
+        }
+        if (groupCode != null) {
+            if (ProcessTaxonomyStore.DEFAULT_GROUP_CODE.equals(groupCode)) {
+                sql.append(" AND (EXISTS (SELECT 1 FROM ").append(catalog)
+                        .append(" c WHERE c.tenant_id=d.tenant_id AND c.definition_key=d.definition_key AND c.group_code=?)")
+                        .append(" OR NOT EXISTS (SELECT 1 FROM ").append(catalog)
+                        .append(" c WHERE c.tenant_id=d.tenant_id AND c.definition_key=d.definition_key))");
+            } else {
+                sql.append(" AND EXISTS (SELECT 1 FROM ").append(catalog)
+                        .append(" c WHERE c.tenant_id=d.tenant_id AND c.definition_key=d.definition_key AND c.group_code=?)");
+            }
+            arguments.add(groupCode);
+        }
+        if (typeCode != null) {
+            if (ProcessTaxonomyStore.DEFAULT_TYPE_CODE.equals(typeCode)) {
+                sql.append(" AND (EXISTS (SELECT 1 FROM ").append(catalog)
+                        .append(" c WHERE c.tenant_id=d.tenant_id AND c.definition_key=d.definition_key AND c.type_code=?)")
+                        .append(" OR NOT EXISTS (SELECT 1 FROM ").append(catalog)
+                        .append(" c WHERE c.tenant_id=d.tenant_id AND c.definition_key=d.definition_key))");
+            } else {
+                sql.append(" AND EXISTS (SELECT 1 FROM ").append(catalog)
+                        .append(" c WHERE c.tenant_id=d.tenant_id AND c.definition_key=d.definition_key AND c.type_code=?)");
+            }
+            arguments.add(typeCode);
         }
         if (beforeCreatedAt != null) {
             sql.append(" AND (created_at,draft_id)<(?,?)");

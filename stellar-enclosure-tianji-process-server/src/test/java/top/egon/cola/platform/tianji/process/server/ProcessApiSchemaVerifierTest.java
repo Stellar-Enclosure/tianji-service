@@ -51,6 +51,9 @@ class ProcessApiSchemaVerifierTest {
     private static final String V12 = "V12__add_platform_release_activations.sql";
     private static final String GOVERNED_START = "tianji_governed_process_start";
     private static final String V14 = "V14__add_automation_execution_bindings.sql";
+    private static final String V15 = "V15__add_process_event_inbox.sql";
+    private static final String V16 = "V16__add_process_groups_and_types.sql";
+    private static final String V16_SHA256 = "32e131f9a63f14789c099fa2f0d8928e63bcee9361e8dd834ec7a77d1baa79c8";
     private static final String V13 = "V13__add_governed_process_start_provenance.sql";
     private static final String V10_SHA256 = "5a3511659af4c44b2455e55e15d373d6c643fea29ed513b658c59595b5ef6dc9";
     private static final String RECOVERY_RECEIPT = "tianji_process_worker_recovery_receipt";
@@ -108,6 +111,41 @@ class ProcessApiSchemaVerifierTest {
         var duplicate = new ArrayList<>(prefix);
         duplicate.add(good);
         assertThrows(IllegalStateException.class, () -> checkHistory(duplicate));
+    }
+
+    @Test
+    void later_history_accepts_v16_taxonomy_extension_and_pins_v16_resource_sha256() throws Exception {
+        byte[] bytes = resource(V16).getBytes(StandardCharsets.UTF_8);
+        assertEquals(V16_SHA256, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
+        var field = ProcessApiSchemaVerifier.class.getDeclaredField("TAXONOMY_SHA256");
+        field.setAccessible(true);
+        assertEquals(V16_SHA256, field.get(null));
+
+        var prefix = new ArrayList<>(Catalog.governedStartReady().history);
+        prefix.add(history("14", V14, true, checksum(V14)));
+        prefix.add(history("15", V15, true, checksum(V15)));
+        var v16 = history("16", V16, true, checksum(V16));
+        prefix.add(v16);
+        assertTrue(checkHistory(prefix));
+
+        for (var bad : List.of(
+                history("16", V16, false, checksum(V16)),
+                history("16", V16, true, checksum(V16) + 1),
+                history("16", V16, true, null),
+                history("16", "V16__unexpected.sql", true, checksum(V16)))) {
+            var invalid = new ArrayList<>(prefix);
+            invalid.set(8, bad);
+            assertThrows(IllegalStateException.class, () -> checkHistory(invalid));
+        }
+
+        var v15Catalog = Catalog.governedStartReady();
+        v15Catalog.history.add(history("14", V14, true, checksum(V14)));
+        v15Catalog.history.add(history("15", V15, true, checksum(V15)));
+        try (var construction = mockConstruction(JdbcTemplate.class, withSettings().defaultAnswer(v15Catalog::answer))) {
+            var verifier = spy(new ProcessApiSchemaVerifier(mock(DataSource.class), "tianji_process"));
+            doNothing().when(verifier).verify();
+            assertThrows(IllegalStateException.class, verifier::verifyTaxonomyV16);
+        }
     }
 
     @Test

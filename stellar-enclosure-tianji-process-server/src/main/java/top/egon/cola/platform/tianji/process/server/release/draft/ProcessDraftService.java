@@ -49,6 +49,7 @@ import top.egon.cola.platform.tianji.process.server.release.AutomationReleaseSto
 import top.egon.cola.platform.tianji.process.server.release.AutomationReleaseStore.PreparedDescriptorVO;
 import top.egon.cola.platform.tianji.process.server.release.ProcessReleaseService;
 import top.egon.cola.platform.tianji.process.server.release.draft.ProcessDraftStore.ReadLockEnum;
+import top.egon.cola.platform.tianji.process.server.release.taxonomy.ProcessTaxonomyService;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -441,15 +442,34 @@ public class ProcessDraftService {
                                     @Pattern(regexp = "EDITING|PUBLISHED|DISCARDED") String state,
                                     @Min(1) @Max(100) Integer limit, @Size(min = 1, max = 2048) String cursor,
                                     @Pattern(regexp = COMMAND_ID) String creationCommandId) {
+        return list(owner, definitionKey, state, null, null, limit, cursor, creationCommandId);
+    }
+
+    public ProcessDraftPageDTO list(@NotNull ProcessActor owner, @Pattern(regexp = DEFINITION_KEY) String definitionKey,
+                                    @Pattern(regexp = "EDITING|PUBLISHED|DISCARDED") String state,
+                                    @Pattern(regexp = ProcessTaxonomyService.GROUP_CODE) String groupCode,
+                                    @Pattern(regexp = ProcessTaxonomyService.TYPE_CODE) String typeCode,
+                                    @Min(1) @Max(100) Integer limit, @Size(min = 1, max = 2048) String cursor,
+                                    @Pattern(regexp = COMMAND_ID) String creationCommandId) {
         if (definitionKey != null && !matches(definitionKey, DEFINITION_KEY)
                 || state != null && !matches(state, "EDITING|PUBLISHED|DISCARDED")
+                || groupCode != null && !matches(groupCode, ProcessTaxonomyService.GROUP_CODE)
+                || typeCode != null && !matches(typeCode, ProcessTaxonomyService.TYPE_CODE)
                 || limit != null && (limit < 1 || limit > 100)
                 || creationCommandId != null && (!matches(creationCommandId, COMMAND_ID)
-                || definitionKey != null || state != null || cursor != null)) throw invalid();
+                || definitionKey != null || state != null || groupCode != null || typeCode != null || cursor != null)) {
+            throw invalid();
+        }
         int size = limit == null ? 20 : limit;
         StateEnum effectiveState = state == null ? StateEnum.EDITING : StateEnum.valueOf(state);
-        verify(owner);
-        var boundary = cursor == null ? null : decodeCursor(owner, definitionKey, effectiveState, cursor);
+        boolean taxonomyFiltered = groupCode != null || typeCode != null;
+        if (taxonomyFiltered) {
+            if (owner == null) throw new AuthenticationCredentialsNotFoundException("Process actor is required");
+            verifier.verifyTaxonomyV16();
+        } else {
+            verify(owner);
+        }
+        var boundary = cursor == null ? null : decodeCursor(owner, definitionKey, effectiveState, groupCode, typeCode, cursor);
         return inTransaction(() -> {
             Instant observedAt = drafts.now();
             if (creationCommandId != null) {
@@ -459,13 +479,17 @@ public class ProcessDraftService {
             }
             if (boundary != null && boundary.ceiling().isAfter(observedAt)) throw invalid();
             Instant ceiling = boundary == null ? observedAt : boundary.ceiling();
-            var rows = drafts.list(owner, definitionKey, effectiveState, ceiling, boundary == null ? null : boundary.createdAt(),
-                    boundary == null ? null : boundary.draftId(), size + 1);
+            var rows = taxonomyFiltered
+                    ? drafts.list(owner, definitionKey, effectiveState, groupCode, typeCode, ceiling,
+                            boundary == null ? null : boundary.createdAt(), boundary == null ? null : boundary.draftId(), size + 1)
+                    : drafts.list(owner, definitionKey, effectiveState, ceiling,
+                            boundary == null ? null : boundary.createdAt(), boundary == null ? null : boundary.draftId(), size + 1);
             var items = rows.stream().limit(size).map(row -> summary(row, row.getState())).toList();
             String next = null;
             if (rows.size() > size) {
                 var last = rows.get(size - 1);
-                next = encodeCursor(owner, definitionKey, effectiveState, new DraftCursorVO(ceiling, last.getCreatedAt(), last.getDraftId()));
+                next = encodeCursor(owner, definitionKey, effectiveState, groupCode, typeCode,
+                        new DraftCursorVO(ceiling, last.getCreatedAt(), last.getDraftId()));
             }
             return new ProcessDraftPageDTO(observedAt, items, next);
         });
@@ -574,13 +598,15 @@ public class ProcessDraftService {
         return ProcessTypedJson.sha256("AUTOMATION_DRAFT_REQUEST_V2", segments);
     }
 
-    private static String encodeCursor(ProcessActor owner, String definitionKey, StateEnum state, DraftCursorVO boundary) {
+    private static String encodeCursor(ProcessActor owner, String definitionKey, StateEnum state,
+                                       String groupCode, String typeCode, DraftCursorVO boundary) {
         String data = boundary.ceiling() + "\n" + boundary.createdAt() + "\n" + boundary.draftId();
-        String encoded = data + "\n" + cursorHash(owner, definitionKey, state, data);
+        String encoded = data + "\n" + cursorHash(owner, definitionKey, state, groupCode, typeCode, data);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(utf8(encoded));
     }
 
-    private static DraftCursorVO decodeCursor(ProcessActor owner, String definitionKey, StateEnum state, String token) {
+    private static DraftCursorVO decodeCursor(ProcessActor owner, String definitionKey, StateEnum state,
+                                              String groupCode, String typeCode, String token) {
         try {
             if (!matches(token, "[A-Za-z0-9_-]{1,2048}")) throw invalid();
             byte[] decoded = Base64.getUrlDecoder().decode(token);
@@ -589,8 +615,9 @@ public class ProcessDraftService {
             if (fields.length != 4 || !matches(fields[2], DRAFT_ID_INTERNAL)) throw invalid();
             Instant ceiling = cursorTime(fields[0]);
             Instant createdAt = cursorTime(fields[1]);
-            if (createdAt.isAfter(ceiling) || !cursorHash(owner, definitionKey, state, String.join("\n", fields[0], fields[1], fields[2]))
-                    .equals(fields[3])) throw invalid();
+            if (createdAt.isAfter(ceiling)
+                    || !cursorHash(owner, definitionKey, state, groupCode, typeCode, String.join("\n", fields[0], fields[1], fields[2]))
+                            .equals(fields[3])) throw invalid();
             return new DraftCursorVO(ceiling, createdAt, fields[2]);
         } catch (RuntimeException | CharacterCodingException malformed) {
             throw invalid();
@@ -603,10 +630,16 @@ public class ProcessDraftService {
         return instant;
     }
 
-    private static String cursorHash(ProcessActor owner, String definitionKey, StateEnum state, String data) {
+    private static String cursorHash(ProcessActor owner, String definitionKey, StateEnum state,
+                                     String groupCode, String typeCode, String data) {
+        if (groupCode == null && typeCode == null) {
+            return ProcessTypedJson.sha256("AUTOMATION_DRAFT_CURSOR_V2", utf8(Long.toString(owner.tenantId())), utf8(owner.subjectType().name()),
+                    utf8(owner.issuerFingerprint()), utf8(owner.subjectId()), utf8(definitionKey == null ? "" : definitionKey),
+                    utf8(state.name()), utf8(data));
+        }
         return ProcessTypedJson.sha256("AUTOMATION_DRAFT_CURSOR_V2", utf8(Long.toString(owner.tenantId())), utf8(owner.subjectType().name()),
                 utf8(owner.issuerFingerprint()), utf8(owner.subjectId()), utf8(definitionKey == null ? "" : definitionKey),
-                utf8(state.name()), utf8(data));
+                utf8(state.name()), utf8(groupCode == null ? "" : groupCode), utf8(typeCode == null ? "" : typeCode), utf8(data));
     }
 
     private static boolean validTitle(String title) {

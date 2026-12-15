@@ -36,6 +36,11 @@ import top.egon.cola.platform.tianji.contract.orchestration.automation.draft.Dis
 import top.egon.cola.platform.tianji.contract.orchestration.automation.draft.PublishProcessDraftCommand;
 import top.egon.cola.platform.tianji.contract.orchestration.automation.draft.SaveProcessDraftCommand;
 import top.egon.cola.platform.tianji.contract.orchestration.automation.draft.ValidateProcessDraftQuery;
+import top.egon.cola.platform.tianji.contract.orchestration.automation.taxonomy.BindProcessDefinitionClassificationCommand;
+import top.egon.cola.platform.tianji.contract.orchestration.automation.taxonomy.CreateProcessGroupCommand;
+import top.egon.cola.platform.tianji.contract.orchestration.automation.taxonomy.CreateProcessTypeCommand;
+import top.egon.cola.platform.tianji.contract.orchestration.automation.taxonomy.UpdateProcessGroupCommand;
+import top.egon.cola.platform.tianji.contract.orchestration.automation.taxonomy.UpdateProcessTypeCommand;
 import top.egon.cola.platform.tianji.contract.orchestration.automation.worker.AutomationWorkerAcquireCommand;
 import top.egon.cola.platform.tianji.contract.orchestration.automation.worker.AutomationWorkerCompletionCommand;
 import top.egon.cola.platform.tianji.contract.orchestration.automation.worker.AutomationWorkerFailureCommand;
@@ -125,7 +130,8 @@ public final class ProcessRequestBodyAdvice extends RequestBodyAdviceAdapter {
     public boolean supports(MethodParameter parameter, Type type, Class<? extends HttpMessageConverter<?>> converter) {
         return type == PublishProcessReleaseCommand.class || type == StartProcessCommand.class || type == EvaluateDecisionCommand.class
                 || workerCommand(type) || type == AgentTerminalEvent.class || agentResultUnion(parameter, type) || type == CancelProcessCommand.class
-                || type == RecoverProcessWorkerCommand.class || draftCommand(type) || type == ActivationCommand.class
+                || type == RecoverProcessWorkerCommand.class || draftCommand(type) || taxonomyCommand(type)
+                || type == ActivationCommand.class
                 || type == AutomationStartCommand.class || type == CompleteEngineHumanTaskCommand.class
                 || type == NodeRetryCommand.class || type == ProcessEventCommand.class || automationWorkerCommand(type);
     }
@@ -134,7 +140,7 @@ public final class ProcessRequestBodyAdvice extends RequestBodyAdviceAdapter {
     public HttpInputMessage beforeBodyRead(HttpInputMessage input, MethodParameter parameter, Type type,
                                            Class<? extends HttpMessageConverter<?>> converter) throws IOException {
         boolean agentUnion = agentResultUnion(parameter, type);
-        if (draftCommand(type) || type == ActivationCommand.class || type == AutomationStartCommand.class
+        if (draftCommand(type) || taxonomyCommand(type) || type == ActivationCommand.class || type == AutomationStartCommand.class
                 || type == CompleteEngineHumanTaskCommand.class || type == NodeRetryCommand.class
                 || type == ProcessEventCommand.class || automationWorkerCommand(type)) {
             var contentType = input.getHeaders().getContentType();
@@ -144,7 +150,7 @@ public final class ProcessRequestBodyAdvice extends RequestBodyAdviceAdapter {
             }
         }
         int maxBytes = type == SaveProcessDraftCommand.class ? MAX_DRAFT_SAVE_BYTES
-                : draftCommand(type) ? MAX_DRAFT_COMMAND_BYTES
+                : draftCommand(type) || taxonomyCommand(type) ? MAX_DRAFT_COMMAND_BYTES
                 : type == AutomationStartCommand.class ? MAX_AUTOMATION_START_BYTES
                 : type == CompleteEngineHumanTaskCommand.class ? MAX_ENGINE_TASK_COMPLETION_BYTES
                 : type == ProcessEventCommand.class ? MAX_EVENT_BYTES
@@ -168,6 +174,7 @@ public final class ProcessRequestBodyAdvice extends RequestBodyAdviceAdapter {
         if (type == SaveProcessDraftCommand.class) ProcessDraftContentCodec.validateSaveWire(body);
         if (type == DiscardProcessDraftCommand.class) ProcessDraftContentCodec.validateDiscardWire(body);
         if (type == PublishProcessDraftCommand.class || type == ValidateProcessDraftQuery.class) validatePublicationBody(body, type);
+        if (taxonomyCommand(type)) validateTaxonomyBody(body, type);
         if (type == ActivationCommand.class) validateActivationBody(body);
         if (type == AutomationStartCommand.class) validateAutomationStartBody(body);
         if (type == CompleteEngineHumanTaskCommand.class) validateEngineTaskCompletionBody(body);
@@ -272,6 +279,40 @@ public final class ProcessRequestBodyAdvice extends RequestBodyAdviceAdapter {
     private static boolean draftCommand(Type type) {
         return type == CreateProcessDraftCommand.class || type == SaveProcessDraftCommand.class || type == DiscardProcessDraftCommand.class
                 || type == PublishProcessDraftCommand.class || type == ValidateProcessDraftQuery.class;
+    }
+
+    private static boolean taxonomyCommand(Type type) {
+        return type == CreateProcessGroupCommand.class || type == UpdateProcessGroupCommand.class
+                || type == CreateProcessTypeCommand.class || type == UpdateProcessTypeCommand.class
+                || type == BindProcessDefinitionClassificationCommand.class;
+    }
+
+    private static void validateTaxonomyBody(byte[] body, Type type) {
+        try {
+            String json = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(body)).toString();
+            var root = STRICT_FLAT_PROCESS_JSON.readTree(json);
+            if (root == null || !root.isObject()) throw invalidPublicationBody();
+            Set<String> names = Set.copyOf(root.propertyNames());
+            if (type == BindProcessDefinitionClassificationCommand.class) {
+                Set<String> required = Set.of("groupCode", "typeCode", "commandId");
+                if (!names.equals(required) || required.stream().anyMatch(key -> !root.get(key).isString())) {
+                    throw invalidPublicationBody();
+                }
+                return;
+            }
+            boolean updating = type == UpdateProcessGroupCommand.class || type == UpdateProcessTypeCommand.class;
+            Set<String> required = updating ? Set.of("name", "enabled", "commandId") : Set.of("name", "commandId");
+            Set<String> allowed = updating ? Set.of("name", "description", "enabled", "commandId")
+                    : Set.of("name", "description", "commandId");
+            if (!names.containsAll(required) || !allowed.containsAll(names)
+                    || !root.get("name").isString() || !root.get("commandId").isString()
+                    || (updating && !root.get("enabled").isBoolean())
+                    || (root.has("description") && !root.get("description").isNull() && !root.get("description").isString())) {
+                throw invalidPublicationBody();
+            }
+        } catch (CharacterCodingException | RuntimeException invalid) {
+            throw invalidPublicationBody();
+        }
     }
 
     private static void validatePublicationBody(byte[] body, Type type) {

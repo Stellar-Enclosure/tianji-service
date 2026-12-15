@@ -108,6 +108,20 @@ import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.P
         defaults = @LocalizedText(locale = "en-US", text = "List owned process drafts"))
 @PermissionMessage(pageCode = "tianji.process.permissions", key = "api.draft.discard", defaultLocale = "en-US",
         defaults = @LocalizedText(locale = "en-US", text = "Discard an owned process draft"))
+@PermissionMessage(pageCode = "tianji.process.permissions", key = "api.taxonomy.tree", defaultLocale = "en-US",
+        defaults = @LocalizedText(locale = "en-US", text = "Read tenant process groups and types"))
+@PermissionMessage(pageCode = "tianji.process.permissions", key = "api.taxonomy.group.create", defaultLocale = "en-US",
+        defaults = @LocalizedText(locale = "en-US", text = "Create a tenant process group"))
+@PermissionMessage(pageCode = "tianji.process.permissions", key = "api.taxonomy.group.update", defaultLocale = "en-US",
+        defaults = @LocalizedText(locale = "en-US", text = "Update a tenant process group"))
+@PermissionMessage(pageCode = "tianji.process.permissions", key = "api.taxonomy.type.create", defaultLocale = "en-US",
+        defaults = @LocalizedText(locale = "en-US", text = "Create a process type under a group"))
+@PermissionMessage(pageCode = "tianji.process.permissions", key = "api.taxonomy.type.update", defaultLocale = "en-US",
+        defaults = @LocalizedText(locale = "en-US", text = "Update a process type under a group"))
+@PermissionMessage(pageCode = "tianji.process.permissions", key = "api.taxonomy.definition.get", defaultLocale = "en-US",
+        defaults = @LocalizedText(locale = "en-US", text = "Read a process definition classification"))
+@PermissionMessage(pageCode = "tianji.process.permissions", key = "api.taxonomy.definition.bind", defaultLocale = "en-US",
+        defaults = @LocalizedText(locale = "en-US", text = "Bind a process definition to a group and type"))
 @PermissionMessage(pageCode = "tianji.process.permissions", key = "api.process.start", defaultLocale = "en-US",
         defaults = @LocalizedText(locale = "en-US", text = "Start a process instance"))
 @PermissionMessage(pageCode = "tianji.process.permissions", key = "api.process.startReceipt", defaultLocale = "en-US",
@@ -249,6 +263,13 @@ public final class TianjiProcessPermissions {
     public static final String DRAFT_SAVE_API = "tianji.api.process.draft.save.v2";
     public static final String DRAFT_LIST_API = "tianji.api.process.draft.list.v2";
     public static final String DRAFT_DISCARD_API = "tianji.api.process.draft.discard.v2";
+    public static final String PROCESS_GROUP_TREE_API = "tianji.api.process.taxonomy.tree.v2";
+    public static final String PROCESS_GROUP_CREATE_API = "tianji.api.process.taxonomy.group.create.v2";
+    public static final String PROCESS_GROUP_UPDATE_API = "tianji.api.process.taxonomy.group.update.v2";
+    public static final String PROCESS_TYPE_CREATE_API = "tianji.api.process.taxonomy.type.create.v2";
+    public static final String PROCESS_TYPE_UPDATE_API = "tianji.api.process.taxonomy.type.update.v2";
+    public static final String DEFINITION_CLASSIFICATION_GET_API = "tianji.api.process.taxonomy.definition.get.v2";
+    public static final String DEFINITION_CLASSIFICATION_BIND_API = "tianji.api.process.taxonomy.definition.bind.v2";
     public static final String RELEASE_GET_API = top.egon.cola.platform.tianji.contract.orchestration.ProcessReleaseClient.READ_RESOURCE_KEY;
     public static final String START_API = top.egon.cola.platform.tianji.contract.orchestration.ProcessClient.START_RESOURCE_KEY;
     public static final String MIGRATION_PREFLIGHT_API = "tianji.api.process.migration.preflight";

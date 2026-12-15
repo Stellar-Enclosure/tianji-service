@@ -40,6 +40,7 @@ import top.egon.cola.platform.tianji.contract.orchestration.automation.draft.Sav
 import top.egon.cola.platform.tianji.process.server.error.ProcessResourceNotFoundException;
 import top.egon.cola.platform.tianji.process.server.identity.ProcessActor;
 import top.egon.cola.platform.tianji.process.server.release.draft.ProcessDraftService;
+import top.egon.cola.platform.tianji.process.server.release.taxonomy.ProcessTaxonomyService;
 import top.egon.cola.platform.tianji.process.server.security.TianjiProcessAccess;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionManifest;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.ResourceType;
@@ -71,7 +72,8 @@ public class ProcessDraftController {
     public static final String LIST_PATH = "/api/tianji/v2/process-drafts";
     public static final String DISCARD_PATH = DRAFT_PATH + "/discard-commands";
     private static final String PAGE = "tianji.process.permissions";
-    private static final Set<String> LIST_PARAMETERS = Set.of("definitionKey", "state", "limit", "cursor", "creationCommandId");
+    private static final Set<String> LIST_PARAMETERS = Set.of(
+            "definitionKey", "state", "groupCode", "typeCode", "limit", "cursor", "creationCommandId");
 
     @Qualifier("tianjiProcessAccess") private final TianjiProcessAccess access;
     @Qualifier("processDraftService") private final ProcessDraftService service;
@@ -143,11 +145,18 @@ public class ProcessDraftController {
         var params = parameters(request, LIST_PARAMETERS);
         String definitionKey = value(params, "definitionKey", ProcessDraftService.DEFINITION_KEY);
         String state = value(params, "state", "EDITING|PUBLISHED|DISCARDED");
+        String groupCode = value(params, "groupCode", ProcessTaxonomyService.GROUP_CODE);
+        String typeCode = value(params, "typeCode", ProcessTaxonomyService.TYPE_CODE);
         String rawLimit = value(params, "limit", "(?:[1-9][0-9]?|100)");
         String cursor = value(params, "cursor", "[A-Za-z0-9_-]{1,2048}");
         String create = value(params, "creationCommandId", ProcessDraftService.COMMAND_ID);
-        if (create != null && (definitionKey != null || state != null || cursor != null)) throw invalid();
-        return noStore(service.list(owner, definitionKey, state, rawLimit == null ? null : Integer.valueOf(rawLimit), cursor, create));
+        if (create != null && (definitionKey != null || state != null || groupCode != null || typeCode != null || cursor != null)) {
+            throw invalid();
+        }
+        Integer limit = rawLimit == null ? null : Integer.valueOf(rawLimit);
+        return noStore(groupCode == null && typeCode == null
+                ? service.list(owner, definitionKey, state, limit, cursor, create)
+                : service.list(owner, definitionKey, state, groupCode, typeCode, limit, cursor, create));
     }
 
     @Operation(operationId = "tianji.process.draft.discard", summary = "Discard v2 process draft")

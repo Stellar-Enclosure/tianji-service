@@ -82,6 +82,7 @@ import top.egon.cola.platform.tianji.process.server.execution.ProcessCancellatio
 import top.egon.cola.platform.tianji.process.server.execution.ProcessCommandReceiptStore;
 import top.egon.cola.platform.tianji.process.server.api.ProcessEventController;
 import top.egon.cola.platform.tianji.process.server.api.ProcessCurrentPermissionController;
+import top.egon.cola.platform.tianji.process.server.api.ProcessTaxonomyController;
 import top.egon.cola.platform.tianji.process.server.event.ProcessEventApplicationService;
 import top.egon.cola.platform.tianji.process.server.event.ProcessEventInboxStore;
 import top.egon.cola.platform.tianji.process.server.event.ProcessEventSchedule;
@@ -124,6 +125,7 @@ import top.egon.cola.platform.tianji.process.server.bridge.FlowableCaseWaitInspe
 import top.egon.cola.platform.tianji.process.server.release.VerifiedProcessModels;
 import top.egon.cola.platform.tianji.process.server.release.draft.ProcessDraftCommandReceiptStore;
 import top.egon.cola.platform.tianji.process.server.release.draft.ProcessDraftStore;
+import top.egon.cola.platform.tianji.process.server.release.taxonomy.ProcessTaxonomyStore;
 import top.egon.cola.platform.tianquan.shoubing.starter.autoconfigure.IdpStarterProperties;
 import top.egon.cola.platform.tianquan.shoubing.starter.security.TrustedIssuerRegistry;
 import top.egon.cola.platform.tianquan.shoubing.starter.client.IdpServiceOAuth2Client;
@@ -171,6 +173,13 @@ public class ProcessSecurityConfiguration {
             MATCHER.matcher(HttpMethod.PUT, ProcessDraftController.DRAFT_PATH),
             MATCHER.matcher(HttpMethod.GET, ProcessDraftController.LIST_PATH),
             MATCHER.matcher(HttpMethod.POST, ProcessDraftController.DISCARD_PATH),
+            MATCHER.matcher(HttpMethod.GET, ProcessTaxonomyController.GROUPS_PATH),
+            MATCHER.matcher(HttpMethod.POST, ProcessTaxonomyController.GROUPS_PATH),
+            MATCHER.matcher(HttpMethod.PUT, ProcessTaxonomyController.GROUP_PATH),
+            MATCHER.matcher(HttpMethod.POST, ProcessTaxonomyController.TYPES_PATH),
+            MATCHER.matcher(HttpMethod.PUT, ProcessTaxonomyController.TYPE_PATH),
+            MATCHER.matcher(HttpMethod.GET, ProcessTaxonomyController.DEFINITION_CLASSIFICATION_PATH),
+            MATCHER.matcher(HttpMethod.PUT, ProcessTaxonomyController.DEFINITION_CLASSIFICATION_PATH),
             MATCHER.matcher(HttpMethod.POST, ProcessAutomationController.VALIDATE_PATH),
             MATCHER.matcher(HttpMethod.POST, ProcessAutomationController.RELEASES_PATH),
             MATCHER.matcher(HttpMethod.GET, ProcessAutomationController.RELEASE_PATH));
@@ -575,7 +584,11 @@ public class ProcessSecurityConfiguration {
                         "/api/tianji/v1" + ProcessController.CORRELATION_PATH, ProcessStartReceiptController.PATH,
                         "/api/tianji/v1/decisions", "/api/tianji/v1/decisions/**", "/api/tianji/v1/cases/start", "/api/tianji/v1/cases/get",
                         ProcessDraftController.CREATE_PATH, ProcessDraftController.DRAFT_PATH, ProcessDraftController.LIST_PATH,
-                        ProcessDraftController.DISCARD_PATH, ProcessAutomationController.VALIDATE_PATH,
+                        ProcessDraftController.DISCARD_PATH,
+                        ProcessTaxonomyController.GROUPS_PATH, ProcessTaxonomyController.GROUP_PATH,
+                        ProcessTaxonomyController.TYPES_PATH, ProcessTaxonomyController.TYPE_PATH,
+                        ProcessTaxonomyController.DEFINITION_CLASSIFICATION_PATH,
+                        ProcessAutomationController.VALIDATE_PATH,
                         ProcessAutomationController.RELEASES_PATH, ProcessAutomationController.RELEASE_PATH,
                         ProcessActivationController.PATH, ProcessAutomationController.INSTANCES_PATH,
                         ProcessAutomationController.INSTANCE_PATH, ProcessNodeExecutionController.PATH, ProcessNodeExecutionController.RETRY_PATH,
@@ -698,6 +711,14 @@ public class ProcessSecurityConfiguration {
         ProcessDraftStore processDraftStore(ProcessEngine engine) {
             var process = processConfiguration(engine);
             return new ProcessDraftStore(new JdbcTemplate(processDraftTransactionManager(process).getDataSource()),
+                    process.getDatabaseSchema());
+        }
+
+        @Bean("processTaxonomyStore")
+        @Lazy
+        ProcessTaxonomyStore processTaxonomyStore(ProcessEngine engine) {
+            var process = processConfiguration(engine);
+            return new ProcessTaxonomyStore(new JdbcTemplate(processDraftTransactionManager(process).getDataSource()),
                     process.getDatabaseSchema());
         }
 

@@ -10,6 +10,11 @@
       "version": 15,
       "file": "V15__add_process_event_inbox.sql",
       "sha256": "b57d04a92bfe086810addf724ca889c943b383225c211be186de086cacb960bc"
+    },
+    {
+      "version": 16,
+      "file": "V16__add_process_groups_and_types.sql",
+      "sha256": "32e131f9a63f14789c099fa2f0d8928e63bcee9361e8dd834ec7a77d1baa79c8"
     }
   ]
 }
