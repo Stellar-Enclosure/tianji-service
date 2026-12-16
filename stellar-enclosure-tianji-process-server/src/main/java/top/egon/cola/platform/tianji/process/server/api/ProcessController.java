@@ -37,6 +37,7 @@ import top.egon.cola.platform.tianji.process.server.release.ValidatedProcessMode
 import top.egon.cola.platform.tianji.process.server.release.ValidatedProcessModel.ValueType;
 import top.egon.cola.platform.tianji.process.server.security.TianjiProcessAccess;
 import top.egon.cola.platform.tianji.process.server.security.TianjiProcessPermissions;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScope;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionManifest;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.ResourceType;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.PermissionResource;
@@ -82,6 +83,8 @@ public class ProcessController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = TianjiProcessPermissions.RELEASE_PUBLISH_SCOPE)
     @RequiresPermissions(codes = TianjiProcessPermissions.RELEASE_PUBLISH)
+    @TianquanDataScope(menu = "tianji.page.processReleases", fallbackMenus = {"tianji.page.defs"},
+            action = "tianji:proc:publish", mode = TianquanDataScope.Mode.WRITE)
     @PostMapping(path = "/process-releases", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ProcessReleaseDTO> publish(@RequestBody PublishProcessReleaseCommand command) {
         var actor = access.require(TianjiProcessPermissions.RELEASE_PUBLISH_API);
@@ -99,6 +102,7 @@ public class ProcessController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = TianjiProcessPermissions.RELEASE_READ_SCOPE)
     @RequiresPermissions(codes = TianjiProcessPermissions.RELEASE_READ)
+    @TianquanDataScope(menu = "tianji.page.processReleases", fallbackMenus = {"tianji.page.defs"})
     @GetMapping("/process-releases/{releaseVersion}")
     public ResponseEntity<ProcessReleaseDTO> release(@PathVariable("releaseVersion") String releaseVersion) {
         var actor = access.require(TianjiProcessPermissions.RELEASE_GET_API);
@@ -112,6 +116,8 @@ public class ProcessController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = TianjiProcessPermissions.START_SCOPE)
     @RequiresPermissions(codes = TianjiProcessPermissions.START)
+    @TianquanDataScope(menu = "tianji.page.processInstances", fallbackMenus = {"tianji.page.processCorrelations"},
+            mode = TianquanDataScope.Mode.WRITE)
     @PostMapping(path = "/process-instances", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ProcessInstanceDTO> start(@RequestBody StartProcessCommand command) {
         var actor = access.require(TianjiProcessPermissions.START_API);
@@ -127,6 +133,7 @@ public class ProcessController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = TianjiProcessPermissions.READ_SCOPE)
     @RequiresPermissions(codes = TianjiProcessPermissions.READ)
+    @TianquanDataScope(menu = "tianji.page.processInstances", fallbackMenus = {"tianji.page.processCorrelations"})
     @GetMapping("/process-instances/{instanceId}")
     public ResponseEntity<ProcessInstanceDTO> instance(@PathVariable("instanceId") String instanceId) {
         var actor = access.require(TianjiProcessPermissions.GET_API);
@@ -140,6 +147,7 @@ public class ProcessController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = TianjiProcessPermissions.READ_SCOPE)
     @RequiresPermissions(codes = TianjiProcessPermissions.READ)
+    @TianquanDataScope(menu = "tianji.page.processInstances", fallbackMenus = {"tianji.page.processCorrelations"})
     @GetMapping(CORRELATION_PATH)
     public ResponseEntity<ProcessInstanceCorrelationPageDTO> correlations(@RequestParam MultiValueMap<String, String> parameters) {
         var actor = access.require(TianjiProcessPermissions.CORRELATION_LIST_API);
@@ -161,6 +169,7 @@ public class ProcessController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = TianjiProcessPermissions.DECISION_SCOPE)
     @RequiresPermissions(codes = TianjiProcessPermissions.DECISION_EXECUTE)
+    @TianquanDataScope(menu = "tianji.page.processInstances", fallbackMenus = {"tianji.page.processCorrelations"})
     @PostMapping(path = "/decisions/evaluate", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<DecisionResultDTO> evaluate(@RequestBody EvaluateDecisionCommand command) {
         var actor = access.require(TianjiProcessPermissions.DECISION_API);

@@ -6,11 +6,15 @@ import top.egon.cola.platform.tianji.process.server.ProcessApiSchemaVerifier;
 import top.egon.cola.platform.tianji.process.server.identity.ProcessActor;
 import top.egon.cola.platform.tianji.process.server.release.PlatformReleaseTenantFence;
 import top.egon.cola.platform.tianji.process.server.release.ProcessModelValidator;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeContext;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeSqlHelper;
 
 import javax.sql.DataSource;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 /** Owns selection and provenance reads and participates in the native START transaction. */
@@ -65,30 +69,38 @@ final class GovernedProcessStartStore {
     }
 
     Optional<Provenance> find(ProcessActor actor, String commandId) {
-        return one("SELECT " + POINTER_COLUMNS + ",p.governed_request_sha256,p.resolved_request_sha256,p.instance_id"
-                        + " FROM " + provenance + " p LEFT JOIN " + activation + " a ON a.tenant_id=p.tenant_id"
-                        + " AND a.channel=p.channel AND a.revision=p.activation_revision"
-                        + " WHERE p.tenant_id=? AND p.subject_type=? AND p.subject_issuer=? AND p.subject_id=?"
-                        + " AND p.command_type='START' AND p.command_id=?",
+        var sql = new StringBuilder("SELECT ").append(POINTER_COLUMNS)
+                .append(",p.governed_request_sha256,p.resolved_request_sha256,p.instance_id")
+                .append(" FROM ").append(provenance).append(" p LEFT JOIN ").append(activation)
+                .append(" a ON a.tenant_id=p.tenant_id AND a.channel=p.channel AND a.revision=p.activation_revision")
+                .append(" WHERE p.tenant_id=? AND p.subject_type=? AND p.subject_issuer=? AND p.subject_id=?")
+                .append(" AND p.command_type='START' AND p.command_id=?");
+        var params = new ArrayList<Object>(List.of(actor.tenantId(), actor.subjectType().name(),
+                actor.issuerFingerprint(), actor.subjectId(), commandId));
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard("p"));
+        return one(sql.toString(),
                 (rs, row) -> new Provenance(readPointer(rs, row), rs.getString("governed_request_sha256"),
                         rs.getString("resolved_request_sha256"), rs.getString("instance_id")),
-                actor.tenantId(), actor.subjectType().name(), actor.issuerFingerprint(), actor.subjectId(), commandId);
+                params.toArray());
     }
 
     void append(ProcessActor actor, String commandId, String correlationId, Pointer pointer,
                 String governedHash, String resolvedHash, String authorizationHash, String instanceId) {
         int inserted = jdbc.update("INSERT INTO " + provenance + " (tenant_id,subject_type,subject_issuer,subject_id,"
                         + "command_type,command_id,channel,activation_revision,governed_request_sha256,resolved_request_sha256,"
-                        + "authorization_sha256,instance_id,created_at)"
+                        + "authorization_sha256,instance_id,org_id,dept_id,create_user_id,created_at)"
                         + " SELECT r.tenant_id,r.subject_type,r.subject_issuer,r.subject_id,r.command_type,r.command_id,"
-                        + "a.channel,a.revision,?,?,?,r.resource_id,pg_catalog.clock_timestamp()"
+                        + "a.channel,a.revision,?,?,?,r.resource_id,?,?,?,pg_catalog.clock_timestamp()"
                         + " FROM " + receipts + " r JOIN " + activation + " a ON a.tenant_id=r.tenant_id"
                         + " AND a.channel=? AND a.revision=? AND a.candidate_sha256=CAST(? AS char(64))"
                         + " AND a.process_release_version=r.release_key"
                         + " WHERE r.tenant_id=? AND r.subject_type=? AND r.subject_issuer=? AND r.subject_id=?"
                         + " AND r.command_type='START' AND r.command_id=? AND r.correlation_id=? AND r.state='APPLIED'"
                         + " AND r.request_sha256=CAST(? AS char(64)) AND r.resource_id=?",
-                governedHash, resolvedHash, authorizationHash, pointer.channel(), pointer.revision(), pointer.candidateHash(),
+                governedHash, resolvedHash, authorizationHash,
+                TianquanDataScopeContext.currentOrgId(), TianquanDataScopeContext.currentDeptId(),
+                TianquanDataScopeSqlHelper.currentCreateUserId(actor.subjectId()),
+                pointer.channel(), pointer.revision(), pointer.candidateHash(),
                 actor.tenantId(), actor.subjectType().name(), actor.issuerFingerprint(), actor.subjectId(), commandId,
                 correlationId, resolvedHash, instanceId);
         if (inserted != 1) throw unavailable();

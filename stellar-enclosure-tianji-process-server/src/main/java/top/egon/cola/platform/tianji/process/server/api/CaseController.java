@@ -20,6 +20,7 @@ import top.egon.cola.platform.tianji.contract.orchestration.StartCaseCommand;
 import top.egon.cola.platform.tianji.process.server.execution.FlowableCaseService;
 import top.egon.cola.platform.tianji.process.server.security.TianjiCaseAccess;
 import top.egon.cola.platform.tianji.process.server.security.TianjiProcessPermissions;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScope;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionManifest;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.ResourceType;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.PermissionResource;
@@ -38,6 +39,7 @@ import java.util.Objects;
         entityDomainCode = "tianji-process",
         entityDomainName = "天机流程与案例编排实体域",
         interfaceGroupCode = "tianji-process")
+@TianquanDataScope(menu = "tianji.page.cases")
 public class CaseController {
     private final FlowableCaseService cases;
     private final TianjiCaseAccess access;
@@ -47,6 +49,7 @@ public class CaseController {
     @PermissionResource(key = TianjiProcessPermissions.CASE_START_API, type = ResourceType.API, labelPage = "tianji.process.permissions", labelKey = "api.case.start",
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE}, oauthScopes = TianjiProcessPermissions.CASE_START_SCOPE)
     @RequiresPermissions(codes = TianjiProcessPermissions.CASE_START)
+    @TianquanDataScope(menu = "tianji.page.cases", mode = TianquanDataScope.Mode.WRITE)
     @PostMapping(path = "/start", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<CaseInstanceDTO> start(@RequestBody StartCaseCommand command) {
         var context = access.require(TianjiProcessPermissions.CASE_START_API);
@@ -67,6 +70,7 @@ public class CaseController {
     @PermissionResource(key = TianjiProcessPermissions.CASE_PLAN_ITEM_ACT_API, type = ResourceType.API, labelPage = "tianji.process.permissions", labelKey = "api.case.actPlanItem",
             allowedPrincipals = PermissionManifest.PrincipalType.USER, oauthScopes = TianjiProcessPermissions.CASE_PLAN_ITEM_ACT_SCOPE)
     @RequiresPermissions(codes = TianjiProcessPermissions.CASE_PLAN_ITEM_ACT)
+    @TianquanDataScope(menu = "tianji.page.cases", mode = TianquanDataScope.Mode.WRITE)
     @PostMapping(path = "/act-plan-item", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<CaseOperationResult> actOnPlanItem(@RequestBody ActOnPlanItemCommand command) {
         var context = access.require(TianjiProcessPermissions.CASE_PLAN_ITEM_ACT_API);

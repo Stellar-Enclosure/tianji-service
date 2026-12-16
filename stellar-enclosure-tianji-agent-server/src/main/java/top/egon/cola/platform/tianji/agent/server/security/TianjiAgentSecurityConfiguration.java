@@ -25,6 +25,8 @@ import top.egon.cola.platform.tianji.agent.server.api.LinkedAgentRuntimeControll
 import top.egon.cola.platform.tianji.agent.server.security.tianquan.TianjiAgentTianquanActorResolver;
 import top.egon.cola.platform.tianji.agent.server.security.tianquan.TianjiAgentTianquanSessionBridgeFilter;
 import top.egon.cola.platform.tianquan.auth.starter.TianquanJwtVerifier;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeProvider;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanHttpDataScopeClient;
 import top.egon.cola.platform.tianquan.jianshen.starter.permission.PermissionExecutionGuard;
 import top.egon.cola.platform.tianquan.jianshen.starter.permission.PermissionPolicyRegistry;
 import top.egon.cola.platform.tianquan.jianshen.starter.security.Rbac3BearerAuthenticationFilter;
@@ -49,7 +51,8 @@ public class TianjiAgentSecurityConfiguration {
             ObjectProvider<PermissionExecutionGuard> policies,
             ObjectProvider<TianjiAgentTianquanActorResolver> tianquanActorResolvers,
             ObjectProvider<PermissionPolicyRegistry> policyRegistries,
-            ObjectProvider<TianquanJwtVerifier> tianquanJwtVerifiers) throws Exception {
+            ObjectProvider<TianquanJwtVerifier> tianquanJwtVerifiers,
+            ObjectProvider<TianquanDataScopeProvider> tianquanDataScopeProviders) throws Exception {
         boolean enabled = environment.getProperty("stellar.tianji.agent.api.enabled", Boolean.class, false);
         boolean historicalReceiptEnabled = enabled && environment.getProperty(
                 TianjiHistoricalStartReceiptPermissions.ENABLED, Boolean.class, false)
@@ -110,13 +113,59 @@ public class TianjiAgentSecurityConfiguration {
                         new TianjiAgentTianquanSessionBridgeFilter(
                                 tianquanActorResolver,
                                 policyRegistries.getIfAvailable(),
-                                tianquanJwtVerifier),
+                                tianquanJwtVerifier,
+                                tianquanDataScopeProviders),
                         IdpBearerAuthenticationFilter.class);
             }
             http.addFilterAfter(new VerifiedAgentIssuerFilter(), IdpBearerAuthenticationFilter.class);
             http.addFilterAfter(authorization, VerifiedAgentIssuerFilter.class);
         }
         return http.build();
+    }
+
+    @Bean("tianjiAgentTianquanDataScopeClientPostProcessor")
+    @org.springframework.context.annotation.Role(org.springframework.beans.factory.config.BeanDefinition.ROLE_INFRASTRUCTURE)
+    static TianquanDataScopeClientPostProcessor tianjiAgentTianquanDataScopeClientPostProcessor(
+            ObjectProvider<TianquanJwtVerifier> jwtVerifiers) {
+        return new TianquanDataScopeClientPostProcessor(jwtVerifiers);
+    }
+
+    static final class TianquanDataScopeClientPostProcessor
+            implements org.springframework.beans.factory.config.BeanPostProcessor,
+            org.springframework.core.PriorityOrdered {
+        private final ObjectProvider<TianquanJwtVerifier> jwtVerifiers;
+
+        TianquanDataScopeClientPostProcessor(ObjectProvider<TianquanJwtVerifier> jwtVerifiers) {
+            this.jwtVerifiers = jwtVerifiers;
+        }
+
+        @Override
+        public int getOrder() {
+            return org.springframework.core.Ordered.HIGHEST_PRECEDENCE;
+        }
+
+        @Override
+        public Object postProcessAfterInitialization(Object bean, String beanName) {
+            if (bean instanceof TianquanHttpDataScopeClient delegate) {
+                return (TianquanDataScopeProvider) (rawBearerToken, appCode) -> {
+                    if (rawBearerToken == null || rawBearerToken.isBlank()) {
+                        return java.util.Optional.empty();
+                    }
+                    String token = rawBearerToken.trim();
+                    if (token.regionMatches(true, 0, "Bearer ", 0, 7)) {
+                        token = token.substring(7).trim();
+                    }
+                    boolean opaqueTianquan = token.startsWith("tq_") && token.indexOf('.') < 0;
+                    TianquanJwtVerifier verifier = jwtVerifiers.getIfAvailable();
+                    boolean tianquanJwt = verifier != null && verifier.isTianquanJwt(token);
+                    if (!opaqueTianquan && !tianquanJwt) {
+                        return java.util.Optional.empty();
+                    }
+                    return delegate.load(token, appCode);
+                };
+            }
+            return bean;
+        }
     }
 
     @Bean("tianjiAgentTianquanSessionRbac3ClientPostProcessor")

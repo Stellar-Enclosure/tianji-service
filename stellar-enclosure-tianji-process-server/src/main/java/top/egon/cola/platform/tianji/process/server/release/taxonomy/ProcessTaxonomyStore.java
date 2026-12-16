@@ -11,6 +11,8 @@ import top.egon.cola.platform.tianji.contract.orchestration.automation.taxonomy.
 import top.egon.cola.platform.tianji.contract.orchestration.automation.taxonomy.ProcessTypeDTO;
 import top.egon.cola.platform.tianji.process.server.error.ProcessConflictException;
 import top.egon.cola.platform.tianji.process.server.error.ProcessResourceNotFoundException;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeContext;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeSqlHelper;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -77,14 +79,21 @@ public class ProcessTaxonomyStore {
 
     public ProcessTaxonomyTreeDTO readTree(long tenantId) {
         Instant observedAt = now();
-        List<GroupRow> groupRows = jdbc.query(
-                "SELECT group_code,group_name,description,sort_order,enabled,last_command_id,created_at,updated_at FROM "
-                        + groupsTable + " WHERE tenant_id=? ORDER BY sort_order ASC,created_at ASC,group_code ASC",
-                (rs, index) -> readGroup(rs), tenantId);
-        List<TypeRow> typeRows = jdbc.query(
-                "SELECT type_code,group_code,type_name,description,sort_order,enabled,last_command_id,created_at,updated_at FROM "
-                        + typesTable + " WHERE tenant_id=? ORDER BY sort_order ASC,created_at ASC,type_code ASC",
-                (rs, index) -> readType(rs), tenantId);
+        var groupSql = new StringBuilder(
+                "SELECT group_code,group_name,description,sort_order,enabled,last_command_id,created_at,updated_at FROM ")
+                .append(groupsTable).append(" WHERE tenant_id=?");
+        var groupParams = new ArrayList<Object>(List.of(tenantId));
+        TianquanDataScopeSqlHelper.appendReadPredicate(groupSql, groupParams, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        groupSql.append(" ORDER BY sort_order ASC,created_at ASC,group_code ASC");
+        List<GroupRow> groupRows = jdbc.query(groupSql.toString(), (rs, index) -> readGroup(rs), groupParams.toArray());
+
+        var typeSql = new StringBuilder(
+                "SELECT type_code,group_code,type_name,description,sort_order,enabled,last_command_id,created_at,updated_at FROM ")
+                .append(typesTable).append(" WHERE tenant_id=?");
+        var typeParams = new ArrayList<Object>(List.of(tenantId));
+        TianquanDataScopeSqlHelper.appendReadPredicate(typeSql, typeParams, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        typeSql.append(" ORDER BY sort_order ASC,created_at ASC,type_code ASC");
+        List<TypeRow> typeRows = jdbc.query(typeSql.toString(), (rs, index) -> readType(rs), typeParams.toArray());
 
         Map<String, GroupRow> groupsByCode = new LinkedHashMap<>();
         boolean hasDefaultGroup = groupRows.stream().anyMatch(g -> DEFAULT_GROUP_CODE.equals(g.groupCode()));
@@ -112,10 +121,13 @@ public class ProcessTaxonomyStore {
             typesByCode.put(row.typeCode(), row);
         }
 
-        List<CatalogRow> explicitRows = jdbc.query(
-                "SELECT definition_key,group_code,type_code,last_command_id,created_at,updated_at FROM "
-                        + catalogTable + " WHERE tenant_id=? ORDER BY definition_key ASC",
-                (rs, index) -> readCatalog(rs), tenantId);
+        var catalogSql = new StringBuilder(
+                "SELECT definition_key,group_code,type_code,last_command_id,created_at,updated_at FROM ")
+                .append(catalogTable).append(" WHERE tenant_id=?");
+        var catalogParams = new ArrayList<Object>(List.of(tenantId));
+        TianquanDataScopeSqlHelper.appendReadPredicate(catalogSql, catalogParams, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        catalogSql.append(" ORDER BY definition_key ASC");
+        List<CatalogRow> explicitRows = jdbc.query(catalogSql.toString(), (rs, index) -> readCatalog(rs), catalogParams.toArray());
         Set<String> knownDefinitions = new LinkedHashSet<>();
         List<ProcessDefinitionClassificationDTO> definitions = new ArrayList<>();
         Map<String, Integer> countByType = new LinkedHashMap<>();
@@ -137,17 +149,20 @@ public class ProcessTaxonomyStore {
                     .build());
         }
 
-        List<LegacyDefinitionRow> legacyDefinitions = jdbc.query("""
-                SELECT definition_key, MAX(updated_at) AS latest_at FROM (
-                    SELECT definition_key, updated_at FROM %s WHERE tenant_id=? AND state<>'DISCARDED'
-                    UNION ALL
-                    SELECT root_definition_key AS definition_key, created_at::timestamptz(6) AS updated_at FROM %s WHERE tenant_id=?
-                ) observed
-                GROUP BY definition_key
-                ORDER BY definition_key ASC
-                """.formatted(draftsTable, releasesTable),
+        var legacySql = new StringBuilder("SELECT definition_key, MAX(updated_at) AS latest_at FROM (")
+                .append("SELECT definition_key, updated_at FROM ").append(draftsTable)
+                .append(" WHERE tenant_id=? AND state<>'DISCARDED'");
+        var legacyParams = new ArrayList<Object>();
+        legacyParams.add(tenantId);
+        TianquanDataScopeSqlHelper.appendReadPredicate(legacySql, legacyParams, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        legacySql.append(" UNION ALL SELECT root_definition_key AS definition_key, created_at::timestamptz(6) AS updated_at FROM ")
+                .append(releasesTable).append(" WHERE tenant_id=?");
+        legacyParams.add(tenantId);
+        TianquanDataScopeSqlHelper.appendReadPredicate(legacySql, legacyParams, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        legacySql.append(") observed GROUP BY definition_key ORDER BY definition_key ASC");
+        List<LegacyDefinitionRow> legacyDefinitions = jdbc.query(legacySql.toString(),
                 (rs, index) -> new LegacyDefinitionRow(rs.getString("definition_key"), instant(rs, "latest_at")),
-                tenantId, tenantId);
+                legacyParams.toArray());
 
         GroupRow defaultGroup = groupsByCode.get(DEFAULT_GROUP_CODE);
         TypeRow defaultType = typesByCode.get(DEFAULT_TYPE_CODE);
@@ -185,31 +200,45 @@ public class ProcessTaxonomyStore {
     }
 
     public Optional<GroupRow> findGroupByCommand(long tenantId, String commandId) {
-        return jdbc.query(
-                "SELECT group_code,group_name,description,sort_order,enabled,last_command_id,created_at,updated_at FROM "
-                        + groupsTable + " WHERE tenant_id=? AND last_command_id=?",
-                (rs, index) -> readGroup(rs), tenantId, commandId).stream().findFirst();
+        var sql = new StringBuilder(
+                "SELECT group_code,group_name,description,sort_order,enabled,last_command_id,created_at,updated_at FROM ")
+                .append(groupsTable).append(" WHERE tenant_id=? AND last_command_id=?");
+        var params = new ArrayList<Object>(List.of(tenantId, commandId));
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        return jdbc.query(sql.toString(), (rs, index) -> readGroup(rs), params.toArray()).stream().findFirst();
     }
 
     public Optional<GroupRow> findGroup(long tenantId, String groupCode) {
-        return jdbc.query(
-                "SELECT group_code,group_name,description,sort_order,enabled,last_command_id,created_at,updated_at FROM "
-                        + groupsTable + " WHERE tenant_id=? AND group_code=? FOR UPDATE",
-                (rs, index) -> readGroup(rs), tenantId, groupCode).stream().findFirst();
+        var sql = new StringBuilder(
+                "SELECT group_code,group_name,description,sort_order,enabled,last_command_id,created_at,updated_at FROM ")
+                .append(groupsTable).append(" WHERE tenant_id=? AND group_code=?");
+        var params = new ArrayList<Object>(List.of(tenantId, groupCode));
+        if (!DEFAULT_GROUP_CODE.equals(groupCode)) {
+            TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        }
+        sql.append(" FOR UPDATE");
+        return jdbc.query(sql.toString(), (rs, index) -> readGroup(rs), params.toArray()).stream().findFirst();
     }
 
     public Optional<TypeRow> findTypeByCommand(long tenantId, String commandId) {
-        return jdbc.query(
-                "SELECT type_code,group_code,type_name,description,sort_order,enabled,last_command_id,created_at,updated_at FROM "
-                        + typesTable + " WHERE tenant_id=? AND last_command_id=?",
-                (rs, index) -> readType(rs), tenantId, commandId).stream().findFirst();
+        var sql = new StringBuilder(
+                "SELECT type_code,group_code,type_name,description,sort_order,enabled,last_command_id,created_at,updated_at FROM ")
+                .append(typesTable).append(" WHERE tenant_id=? AND last_command_id=?");
+        var params = new ArrayList<Object>(List.of(tenantId, commandId));
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        return jdbc.query(sql.toString(), (rs, index) -> readType(rs), params.toArray()).stream().findFirst();
     }
 
     public Optional<TypeRow> findType(long tenantId, String groupCode, String typeCode) {
-        return jdbc.query(
-                "SELECT type_code,group_code,type_name,description,sort_order,enabled,last_command_id,created_at,updated_at FROM "
-                        + typesTable + " WHERE tenant_id=? AND group_code=? AND type_code=? FOR UPDATE",
-                (rs, index) -> readType(rs), tenantId, groupCode, typeCode).stream().findFirst();
+        var sql = new StringBuilder(
+                "SELECT type_code,group_code,type_name,description,sort_order,enabled,last_command_id,created_at,updated_at FROM ")
+                .append(typesTable).append(" WHERE tenant_id=? AND group_code=? AND type_code=?");
+        var params = new ArrayList<Object>(List.of(tenantId, groupCode, typeCode));
+        if (!DEFAULT_TYPE_CODE.equals(typeCode)) {
+            TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        }
+        sql.append(" FOR UPDATE");
+        return jdbc.query(sql.toString(), (rs, index) -> readType(rs), params.toArray()).stream().findFirst();
     }
 
     public int nextGroupSortOrder(long tenantId) {
@@ -231,9 +260,11 @@ public class ProcessTaxonomyStore {
         OffsetDateTime ts = stamp(now);
         try {
             int written = jdbc.update("""
-                    INSERT INTO %s (tenant_id,group_code,group_name,description,sort_order,enabled,last_command_id,created_at,updated_at)
-                    VALUES (?,?,?,?,?,true,?,?,?)
-                    """.formatted(groupsTable), tenantId, groupCode, name, description, sortOrder, commandId, ts, ts);
+                    INSERT INTO %s (tenant_id,group_code,group_name,description,sort_order,enabled,last_command_id,org_id,dept_id,create_user_id,created_at,updated_at)
+                    VALUES (?,?,?,?,?,true,?,?,?,?,?,?)
+                    """.formatted(groupsTable), tenantId, groupCode, name, description, sortOrder, commandId,
+                    TianquanDataScopeContext.currentOrgId(), TianquanDataScopeContext.currentDeptId(),
+                    TianquanDataScopeSqlHelper.currentCreateUserId(""), ts, ts);
             if (written != 1) throw new IllegalStateException("Process group insert did not write one row");
         } catch (DuplicateKeyException duplicate) {
             throw new ProcessConflictException();
@@ -243,6 +274,8 @@ public class ProcessTaxonomyStore {
 
     public GroupRow updateGroup(long tenantId, String groupCode, String name, String description,
                                 boolean enabled, String commandId, Instant now) {
+        assertWriteAllowed("SELECT org_id,dept_id,create_user_id FROM " + groupsTable + " WHERE tenant_id=? AND group_code=?",
+                tenantId, groupCode);
         try {
             int written = jdbc.update("""
                     UPDATE %s SET group_name=?,description=?,enabled=?,last_command_id=?,updated_at=?
@@ -260,9 +293,11 @@ public class ProcessTaxonomyStore {
         OffsetDateTime ts = stamp(now);
         try {
             int written = jdbc.update("""
-                    INSERT INTO %s (tenant_id,type_code,group_code,type_name,description,sort_order,enabled,last_command_id,created_at,updated_at)
-                    VALUES (?,?,?,?,?,?,true,?,?,?)
-                    """.formatted(typesTable), tenantId, typeCode, groupCode, name, description, sortOrder, commandId, ts, ts);
+                    INSERT INTO %s (tenant_id,type_code,group_code,type_name,description,sort_order,enabled,last_command_id,org_id,dept_id,create_user_id,created_at,updated_at)
+                    VALUES (?,?,?,?,?,?,true,?,?,?,?,?,?)
+                    """.formatted(typesTable), tenantId, typeCode, groupCode, name, description, sortOrder, commandId,
+                    TianquanDataScopeContext.currentOrgId(), TianquanDataScopeContext.currentDeptId(),
+                    TianquanDataScopeSqlHelper.currentCreateUserId(""), ts, ts);
             if (written != 1) throw new IllegalStateException("Process type insert did not write one row");
         } catch (DuplicateKeyException duplicate) {
             throw new ProcessConflictException();
@@ -272,6 +307,8 @@ public class ProcessTaxonomyStore {
 
     public TypeRow updateType(long tenantId, String groupCode, String typeCode, String name, String description,
                               boolean enabled, String commandId, Instant now) {
+        assertWriteAllowed("SELECT org_id,dept_id,create_user_id FROM " + typesTable + " WHERE tenant_id=? AND group_code=? AND type_code=?",
+                tenantId, groupCode, typeCode);
         try {
             int written = jdbc.update("""
                     UPDATE %s SET type_name=?,description=?,enabled=?,last_command_id=?,updated_at=?
@@ -285,13 +322,16 @@ public class ProcessTaxonomyStore {
     }
 
     public ProcessDefinitionClassificationDTO getClassification(long tenantId, String definitionKey) {
-        List<ProcessDefinitionClassificationDTO> found = jdbc.query("""
+        var sql = new StringBuilder("""
                 SELECT c.definition_key,c.group_code,g.group_name,c.type_code,t.type_name,c.updated_at
                 FROM %s c
                 JOIN %s g ON g.tenant_id=c.tenant_id AND g.group_code=c.group_code
                 JOIN %s t ON t.tenant_id=c.tenant_id AND t.group_code=c.group_code AND t.type_code=c.type_code
                 WHERE c.tenant_id=? AND c.definition_key=?
-                """.formatted(catalogTable, groupsTable, typesTable),
+                """.formatted(catalogTable, groupsTable, typesTable));
+        var params = new ArrayList<Object>(List.of(tenantId, definitionKey));
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard("c"));
+        List<ProcessDefinitionClassificationDTO> found = jdbc.query(sql.toString(),
                 (rs, index) -> ProcessDefinitionClassificationDTO.builder()
                         .definitionKey(rs.getString("definition_key"))
                         .groupCode(rs.getString("group_code"))
@@ -301,7 +341,7 @@ public class ProcessTaxonomyStore {
                         .builtInFallback(false)
                         .updatedAt(instant(rs, "updated_at"))
                         .build(),
-                tenantId, definitionKey);
+                params.toArray());
         if (!found.isEmpty()) return found.getFirst();
 
         String defaultGroupName = jdbc.query(
@@ -350,14 +390,20 @@ public class ProcessTaxonomyStore {
         if (!group.enabled() || !type.enabled()) {
             throw new ProcessConflictException();
         }
+        if (existing.isPresent()) {
+            assertWriteAllowed("SELECT org_id,dept_id,create_user_id FROM " + catalogTable + " WHERE tenant_id=? AND definition_key=?",
+                    tenantId, definitionKey);
+        }
         OffsetDateTime ts = stamp(now);
         jdbc.update("""
-                INSERT INTO %s (tenant_id,definition_key,group_code,type_code,last_command_id,created_at,updated_at)
-                VALUES (?,?,?,?,?,?,?)
+                INSERT INTO %s (tenant_id,definition_key,group_code,type_code,last_command_id,org_id,dept_id,create_user_id,created_at,updated_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT (tenant_id,definition_key) DO UPDATE
                 SET group_code=EXCLUDED.group_code,type_code=EXCLUDED.type_code,
                     last_command_id=EXCLUDED.last_command_id,updated_at=EXCLUDED.updated_at
-                """.formatted(catalogTable), tenantId, definitionKey, groupCode, typeCode, commandId, ts, ts);
+                """.formatted(catalogTable), tenantId, definitionKey, groupCode, typeCode, commandId,
+                TianquanDataScopeContext.currentOrgId(), TianquanDataScopeContext.currentDeptId(),
+                TianquanDataScopeSqlHelper.currentCreateUserId(""), ts, ts);
         return ProcessDefinitionClassificationDTO.builder()
                 .definitionKey(definitionKey)
                 .groupCode(group.groupCode())
@@ -448,6 +494,17 @@ public class ProcessTaxonomyStore {
                 rs.getString("last_command_id"),
                 instant(rs, "created_at"),
                 instant(rs, "updated_at"));
+    }
+
+    private void assertWriteAllowed(String sql, Object... args) {
+        if (TianquanDataScopeContext.currentQueryScope() == null && TianquanDataScopeContext.currentActionScope() == null) {
+            return;
+        }
+        jdbc.query(sql, (rs, index) -> {
+            TianquanDataScopeContext.assertWriteAllowed(
+                    rs.getLong("org_id"), rs.getLong("dept_id"), null, rs.getString("create_user_id"));
+            return Boolean.TRUE;
+        }, args);
     }
 
     private static OffsetDateTime stamp(Instant time) {

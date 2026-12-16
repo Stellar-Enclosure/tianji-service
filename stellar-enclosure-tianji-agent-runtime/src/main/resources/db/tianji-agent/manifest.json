@@ -10,6 +10,11 @@
       "version": 18,
       "file": "V18__record_legacy_memory_receipt_epoch.sql",
       "sha256": "40505bad4a8255293e22831d776dbe18049a6cdbf3b3286413a20dae949506c7"
+    },
+    {
+      "version": 19,
+      "file": "V19__add_datascope_columns.sql",
+      "sha256": "dad3b237446fb9b45a38754fd41b8e24508e0f4907b1aec8fef45e7c6b32e93d"
     }
   ]
 }

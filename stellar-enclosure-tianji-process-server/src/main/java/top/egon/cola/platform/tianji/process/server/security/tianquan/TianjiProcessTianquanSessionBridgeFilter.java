@@ -7,6 +7,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.GrantedAuthority;
@@ -18,6 +19,10 @@ import top.egon.cola.platform.tianquan.auth.starter.TianquanClientCredentialsCli
 import top.egon.cola.platform.tianquan.auth.starter.TianquanJwtVerificationException;
 import top.egon.cola.platform.tianquan.auth.starter.TianquanJwtVerifier;
 import top.egon.cola.platform.tianquan.auth.starter.TianquanVerifiedJwtVO;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanCompiledScopeVO;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeContext;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeProvider;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanMeDataScopeVO;
 import top.egon.cola.platform.tianquan.jianshen.contract.authorization.ActiveRoleDescriptor;
 import top.egon.cola.platform.tianquan.jianshen.contract.authorization.DataScopeDecision;
 import top.egon.cola.platform.tianquan.jianshen.contract.authorization.Decision;
@@ -47,6 +52,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 /**
  * Bridges verified Tianquan opaque session tokens (e.g. {@code tq_...}) into Tianji Process API's
@@ -119,21 +125,31 @@ public class TianjiProcessTianquanSessionBridgeFilter extends OncePerRequestFilt
     private final TianjiProcessTianquanActorResolver actorResolver;
     private final RegistryMetadata registryMetadata;
     private final TianquanJwtVerifier jwtVerifier;
+    private final ObjectProvider<TianquanDataScopeProvider> dataScopeProviders;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public TianjiProcessTianquanSessionBridgeFilter(
             TianjiProcessTianquanActorResolver actorResolver,
             PermissionPolicyRegistry policyRegistry) {
-        this(actorResolver, policyRegistry, null);
+        this(actorResolver, policyRegistry, null, null);
     }
 
     public TianjiProcessTianquanSessionBridgeFilter(
             TianjiProcessTianquanActorResolver actorResolver,
             PermissionPolicyRegistry policyRegistry,
             TianquanJwtVerifier jwtVerifier) {
+        this(actorResolver, policyRegistry, jwtVerifier, null);
+    }
+
+    public TianjiProcessTianquanSessionBridgeFilter(
+            TianjiProcessTianquanActorResolver actorResolver,
+            PermissionPolicyRegistry policyRegistry,
+            TianquanJwtVerifier jwtVerifier,
+            ObjectProvider<TianquanDataScopeProvider> dataScopeProviders) {
         this.actorResolver = actorResolver;
         this.registryMetadata = RegistryMetadata.extract(policyRegistry);
         this.jwtVerifier = jwtVerifier;
+        this.dataScopeProviders = dataScopeProviders;
     }
 
     @Override
@@ -162,19 +178,26 @@ public class TianjiProcessTianquanSessionBridgeFilter extends OncePerRequestFilt
             HttpServletResponse response,
             FilterChain filterChain) throws ServletException, IOException {
         String rawBearer = request.getHeader(HttpHeaders.AUTHORIZATION).substring(7).trim();
-        TianjiProcessTianquanActor actor;
+        VerifiedActor resolved;
         try {
             if (jwtVerifier != null && jwtVerifier.isTianquanJwt(rawBearer)) {
-                actor = verifyTianquanJwtLocally(rawBearer, request);
+                resolved = verifyTianquanJwtLocally(rawBearer, request);
             } else {
-                actor = actorResolver.requireActor(request);
+                resolved = new VerifiedActor(actorResolver.requireActor(request), false, null);
             }
         } catch (TianjiProcessTianquanSessionException ex) {
             writeError(response, ex.getStatus().value(), ex.getMessage());
             return;
         }
+        TianjiProcessTianquanActor actor = resolved.actor();
 
         if (!actor.hasApp("tianji")) {
+            writeError(response, 403, "当前租户未开通天机流程编排应用权限");
+            return;
+        }
+
+        TianquanMeDataScopeVO meDataScope = resolveMeDataScope(resolved, rawBearer);
+        if (meDataScope != null && !meDataScope.hasApp("tianji")) {
             writeError(response, 403, "当前租户未开通天机流程编排应用权限");
             return;
         }
@@ -213,28 +236,35 @@ public class TianjiProcessTianquanSessionBridgeFilter extends OncePerRequestFilt
                 List.copyOf(PROCESS_PERMISSIONS),
                 expiresAt
         );
-        DataScopeDecision dataReadScope = new DataScopeDecision(
-                Decision.ALLOW,
-                "TIANQUAN_SESSION_BRIDGE",
-                tenantId,
-                rbac3UserId,
-                TianjiProcessPermissions.DATA_READ,
-                "ALL",
-                true,
-                Set.of(),
-                true,
-                Set.of(),
-                true,
-                Set.of(),
-                true,
-                rbac3UserId,
-                "1",
-                1L,
-                1L,
-                1L,
-                List.of(),
-                now
-        );
+        DataScopeDecision dataReadScope = meDataScope != null
+                ? translateCompiledScope(
+                        tenantId,
+                        rbac3UserId,
+                        TianjiProcessPermissions.DATA_READ,
+                        meDataScope.resolveMenuScope("tianji.page.processInstances", "tianji.page.defs"),
+                        now)
+                : new DataScopeDecision(
+                        Decision.ALLOW,
+                        "TIANQUAN_SESSION_BRIDGE",
+                        tenantId,
+                        rbac3UserId,
+                        TianjiProcessPermissions.DATA_READ,
+                        "ALL",
+                        true,
+                        Set.of(),
+                        true,
+                        Set.of(),
+                        true,
+                        Set.of(),
+                        true,
+                        rbac3UserId,
+                        "1",
+                        1L,
+                        1L,
+                        1L,
+                        List.of(),
+                        now
+                );
         SystemAuthorizationSnapshot snapshot = new SystemAuthorizationSnapshot(
                 tenantId,
                 subject,
@@ -267,14 +297,96 @@ public class TianjiProcessTianquanSessionBridgeFilter extends OncePerRequestFilt
         VerifiedUserTokenCarrier.set(sanitized, rawBearer);
         ACTIVE_BRIDGED_SNAPSHOTS.put(tokenId, snapshot);
         try {
-            filterChain.doFilter(sanitized, response);
+            if (meDataScope != null) {
+                try (var ignored = TianquanDataScopeContext.openActor(meDataScope)) {
+                    filterChain.doFilter(sanitized, response);
+                }
+            } else {
+                filterChain.doFilter(sanitized, response);
+            }
         } finally {
             ACTIVE_BRIDGED_SNAPSHOTS.remove(tokenId);
             VerifiedUserTokenCarrier.clear(sanitized);
         }
     }
 
-    private TianjiProcessTianquanActor verifyTianquanJwtLocally(String rawToken, HttpServletRequest request) {
+    private TianquanMeDataScopeVO resolveMeDataScope(VerifiedActor resolved, String rawBearer) {
+        TianjiProcessTianquanActor actor = resolved.actor();
+        if (resolved.serviceAccount()) {
+            return TianquanMeDataScopeVO.serviceAll(actor.tenantId(), actor.tenantCode(), resolved.clientId());
+        }
+        TianquanDataScopeProvider provider = dataScopeProviders == null ? null : dataScopeProviders.getIfAvailable();
+        if (provider == null) {
+            return null;
+        }
+        return provider.load(rawBearer, "tianji").orElse(null);
+    }
+
+    static DataScopeDecision translateCompiledScope(
+            String tenantId,
+            String rbac3UserId,
+            String permissionCode,
+            TianquanCompiledScopeVO compiled,
+            Instant decidedAt) {
+        if (compiled == null || compiled.deny()) {
+            return new DataScopeDecision(
+                    Decision.DENY,
+                    "TIANQUAN_DATA_SCOPE",
+                    tenantId,
+                    rbac3UserId,
+                    permissionCode,
+                    "NONE",
+                    false,
+                    Set.of(),
+                    false,
+                    Set.of(),
+                    false,
+                    Set.of(),
+                    false,
+                    null,
+                    "1",
+                    1L,
+                    1L,
+                    1L,
+                    List.of(),
+                    decidedAt
+            );
+        }
+        boolean allInTenant = compiled.all();
+        Set<String> allowedOrgIds = allInTenant || compiled.selfOnly()
+                ? Set.of()
+                : compiled.orgIds().stream().map(String::valueOf).collect(Collectors.toUnmodifiableSet());
+        Set<String> allowedDeptIds = allInTenant || compiled.selfOnly()
+                ? Set.of()
+                : compiled.deptIds().stream().map(String::valueOf).collect(Collectors.toUnmodifiableSet());
+        String scopeType = compiled.scope() != null && !compiled.scope().isBlank() && !"NONE".equalsIgnoreCase(compiled.scope())
+                ? compiled.scope()
+                : (allInTenant ? "ALL" : "SELF");
+        return new DataScopeDecision(
+                Decision.ALLOW,
+                "TIANQUAN_DATA_SCOPE",
+                tenantId,
+                rbac3UserId,
+                permissionCode,
+                scopeType,
+                allInTenant,
+                allowedOrgIds,
+                allInTenant,
+                allowedDeptIds,
+                allInTenant,
+                Set.of(),
+                true,
+                rbac3UserId,
+                "1",
+                1L,
+                1L,
+                1L,
+                List.of(),
+                decidedAt
+        );
+    }
+
+    private VerifiedActor verifyTianquanJwtLocally(String rawToken, HttpServletRequest request) {
         final TianquanVerifiedJwtVO verified;
         try {
             verified = jwtVerifier.verifyAccessToken(rawToken);
@@ -287,13 +399,17 @@ public class TianjiProcessTianquanSessionBridgeFilter extends OncePerRequestFilt
                     && !headerTenantId.trim().equals(String.valueOf(verified.tenantId()))) {
                 throw TianjiProcessTianquanSessionException.forbidden("请求头租户与当前登录令牌租户不匹配");
             }
-            return new TianjiProcessTianquanActor(
-                    verified.tenantId(),
-                    verified.tenantCode() == null ? "" : verified.tenantCode(),
-                    verified.superAdmin(),
-                    verified.userId(),
-                    verified.username() == null ? "" : verified.username(),
-                    Set.of("tianji")
+            return new VerifiedActor(
+                    new TianjiProcessTianquanActor(
+                            verified.tenantId(),
+                            verified.tenantCode() == null ? "" : verified.tenantCode(),
+                            verified.superAdmin(),
+                            verified.userId(),
+                            verified.username() == null ? "" : verified.username(),
+                            Set.of("tianji")
+                    ),
+                    false,
+                    null
             );
         }
         if (verified.kind() == TianquanVerifiedJwtVO.TokenKind.SERVICE_ACCESS) {
@@ -303,16 +419,23 @@ public class TianjiProcessTianquanSessionBridgeFilter extends OncePerRequestFilt
             long tenantId = resolveHeaderLong(request.getHeader(TianquanClientCredentialsClient.HEADER_TENANT_ID), 1L);
             String tenantCode = request.getHeader(TianquanClientCredentialsClient.HEADER_TENANT_CODE);
             Long actingUserId = resolveOptionalLong(request.getHeader(TianquanClientCredentialsClient.HEADER_ACTING_USER_ID));
-            return new TianjiProcessTianquanActor(
-                    tenantId,
-                    tenantCode == null ? "" : tenantCode.trim(),
+            return new VerifiedActor(
+                    new TianjiProcessTianquanActor(
+                            tenantId,
+                            tenantCode == null ? "" : tenantCode.trim(),
+                            true,
+                            actingUserId,
+                            "client:" + verified.clientId(),
+                            Set.of("tianji")
+                    ),
                     true,
-                    actingUserId,
-                    "client:" + verified.clientId(),
-                    Set.of("tianji")
+                    verified.clientId()
             );
         }
         throw TianjiProcessTianquanSessionException.unauthorized("不支持的天权令牌类型");
+    }
+
+    private record VerifiedActor(TianjiProcessTianquanActor actor, boolean serviceAccount, String clientId) {
     }
 
     private static long resolveHeaderLong(String headerVal, long fallback) {

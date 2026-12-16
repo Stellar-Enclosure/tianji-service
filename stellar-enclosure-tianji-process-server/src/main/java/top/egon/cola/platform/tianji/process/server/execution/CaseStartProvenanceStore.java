@@ -6,12 +6,15 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 import top.egon.cola.platform.tianji.process.server.ProcessApiSchemaVerifier;
 import top.egon.cola.platform.tianji.process.server.identity.ProcessActor;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeContext;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeSqlHelper;
 
 import javax.sql.DataSource;
 import java.nio.ByteBuffer;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -44,12 +47,14 @@ public final class CaseStartProvenanceStore {
 
     public Entry insert(Seed seed) {
         Objects.requireNonNull(seed, "seed"); requireTransaction();
-        int inserted = jdbc.update("INSERT INTO " + table + " (tenant_id,case_instance_id,start_kind,business_key,correlation_id,release_key,case_model_type,case_definition_key,case_engine_definition_id,case_model_sha256,owner_type,owner_issuer,owner_subject,owner_start_command_type,owner_start_command_id,owner_start_request_sha256,executor_type,executor_issuer,executor_subject,case_start_command_type,case_start_command_id,case_start_request_sha256,source_id,parent_process_instance_id,source_occurrence_id,source_element_id,parent_model_type,parent_definition_key,parent_engine_definition_id,parent_model_sha256,created_at) VALUES ("
-                        + "?,".repeat(30) + "clock_timestamp())",
+        int inserted = jdbc.update("INSERT INTO " + table + " (tenant_id,case_instance_id,start_kind,business_key,correlation_id,release_key,case_model_type,case_definition_key,case_engine_definition_id,case_model_sha256,owner_type,owner_issuer,owner_subject,owner_start_command_type,owner_start_command_id,owner_start_request_sha256,executor_type,executor_issuer,executor_subject,case_start_command_type,case_start_command_id,case_start_request_sha256,source_id,parent_process_instance_id,source_occurrence_id,source_element_id,parent_model_type,parent_definition_key,parent_engine_definition_id,parent_model_sha256,org_id,dept_id,create_user_id,created_at) VALUES ("
+                        + "?,".repeat(33) + "clock_timestamp())",
                 seed.owner().tenantId(), seed.caseInstanceId(), seed.startKind(), seed.businessKey(), seed.correlationId(), seed.releaseKey(), "CMMN", seed.caseDefinitionKey(), seed.caseEngineDefinitionId(), seed.caseModelSha256(),
                 seed.owner().subjectType().name(), seed.owner().issuerFingerprint(), seed.owner().subjectId(), seed.ownerStartCommandType(), seed.ownerStartCommandId(), seed.ownerStartRequestSha256(),
                 seed.executor().subjectType().name(), seed.executor().issuerFingerprint(), seed.executor().subjectId(), "CASE_START", seed.caseStartCommandId(), seed.caseStartRequestSha256(),
-                seed.sourceId(), seed.parentProcessInstanceId(), seed.sourceOccurrenceId(), seed.sourceElementId(), "LINKED_BPMN".equals(seed.startKind()) ? "BPMN" : null, seed.parentDefinitionKey(), seed.parentEngineDefinitionId(), seed.parentModelSha256());
+                seed.sourceId(), seed.parentProcessInstanceId(), seed.sourceOccurrenceId(), seed.sourceElementId(), "LINKED_BPMN".equals(seed.startKind()) ? "BPMN" : null, seed.parentDefinitionKey(), seed.parentEngineDefinitionId(), seed.parentModelSha256(),
+                TianquanDataScopeContext.currentOrgId(), TianquanDataScopeContext.currentDeptId(),
+                TianquanDataScopeSqlHelper.currentCreateUserId(seed.owner().subjectId()));
         if (inserted != 1) throw unavailable();
         var result = find(seed.owner().tenantId(), seed.caseInstanceId()).orElseThrow(CaseStartProvenanceStore::unavailable);
         if (!result.seed().equals(seed)) throw unavailable();
@@ -58,15 +63,22 @@ public final class CaseStartProvenanceStore {
 
     public Optional<Entry> find(long tenantId, String caseInstanceId) {
         tenant(tenantId); text(caseInstanceId, 255); requireTransaction();
-        var result = one(jdbc.query(joined() + " WHERE p.tenant_id=? AND p.case_instance_id=?", (rs, number) -> entry(rs), tenantId, caseInstanceId));
+        var sql = new StringBuilder(joined()).append(" WHERE p.tenant_id=? AND p.case_instance_id=?");
+        var params = new ArrayList<Object>(List.of(tenantId, caseInstanceId));
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard("p"));
+        var result = one(jdbc.query(sql.toString(), (rs, number) -> entry(rs), params.toArray()));
         if (result.isPresent() && (result.orElseThrow().seed().owner().tenantId() != tenantId || !result.orElseThrow().seed().caseInstanceId().equals(caseInstanceId))) throw unavailable();
         return result;
     }
 
     public Optional<Entry> byExecutor(ProcessActor executor, String caseStartCommandId) {
         actor(executor); command(caseStartCommandId); requireTransaction();
-        var result = one(jdbc.query(joined() + " WHERE p.tenant_id=? AND p.executor_type=? AND p.executor_issuer=? AND p.executor_subject=? AND p.case_start_command_type='CASE_START' AND p.case_start_command_id=?",
-                (rs, number) -> entry(rs), executor.tenantId(), executor.subjectType().name(), executor.issuerFingerprint(), executor.subjectId(), caseStartCommandId));
+        var sql = new StringBuilder(joined())
+                .append(" WHERE p.tenant_id=? AND p.executor_type=? AND p.executor_issuer=? AND p.executor_subject=? AND p.case_start_command_type='CASE_START' AND p.case_start_command_id=?");
+        var params = new ArrayList<Object>(List.of(executor.tenantId(), executor.subjectType().name(),
+                executor.issuerFingerprint(), executor.subjectId(), caseStartCommandId));
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard("p"));
+        var result = one(jdbc.query(sql.toString(), (rs, number) -> entry(rs), params.toArray()));
         if (result.isPresent() && (!result.orElseThrow().seed().executor().equals(executor) || !result.orElseThrow().seed().caseStartCommandId().equals(caseStartCommandId))) throw unavailable();
         return result;
     }
@@ -74,8 +86,11 @@ public final class CaseStartProvenanceStore {
     /** Configuration source IDs are audit metadata; renaming one must not create another Case for the same native occurrence. */
     public Optional<Entry> byLinkedOccurrence(long tenantId, String parentProcessInstanceId, String sourceOccurrenceId) {
         tenant(tenantId); text(parentProcessInstanceId, 255); text(sourceOccurrenceId, 255); requireTransaction();
-        var result = one(jdbc.query(joined() + " WHERE p.tenant_id=? AND p.start_kind='LINKED_BPMN' AND p.parent_process_instance_id=? AND p.source_occurrence_id=?",
-                (rs, number) -> entry(rs), tenantId, parentProcessInstanceId, sourceOccurrenceId));
+        var sql = new StringBuilder(joined())
+                .append(" WHERE p.tenant_id=? AND p.start_kind='LINKED_BPMN' AND p.parent_process_instance_id=? AND p.source_occurrence_id=?");
+        var params = new ArrayList<Object>(List.of(tenantId, parentProcessInstanceId, sourceOccurrenceId));
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard("p"));
+        var result = one(jdbc.query(sql.toString(), (rs, number) -> entry(rs), params.toArray()));
         if (result.isPresent()) {
             var seed = result.orElseThrow().seed();
             if (seed.owner().tenantId() != tenantId || !"LINKED_BPMN".equals(seed.startKind()) || !parentProcessInstanceId.equals(seed.parentProcessInstanceId()) || !sourceOccurrenceId.equals(seed.sourceOccurrenceId())) throw unavailable();

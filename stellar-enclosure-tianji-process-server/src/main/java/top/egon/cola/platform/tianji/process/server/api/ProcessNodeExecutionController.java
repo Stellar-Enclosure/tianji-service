@@ -52,6 +52,7 @@ import top.egon.cola.platform.tianji.process.server.execution.ProcessNodeExecuti
 import top.egon.cola.platform.tianji.process.server.identity.ProcessActor;
 import top.egon.cola.platform.tianji.process.server.security.TianjiProcessAccess;
 import top.egon.cola.platform.tianji.process.server.security.TianjiProcessAccess.AutomationInstanceAccessVO;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScope;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionManifest.PrincipalType;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionMode;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.ResourceType;
@@ -92,6 +93,7 @@ import static top.egon.cola.platform.tianji.process.server.security.TianjiProces
         entityDomainName = "天机流程与案例编排实体域",
         interfaceGroupCode = "tianji-process")
 @RequiredArgsConstructor(onConstructor_ = @Autowired)
+@TianquanDataScope(menu = "tianji.page.processInstances", fallbackMenus = {"tianji.page.processCorrelations"})
 public class ProcessNodeExecutionController {
     public static final String PATH = ProcessAutomationController.INSTANCE_PATH + "/node-executions";
     public static final String RETRY_PATH = ProcessAutomationController.INSTANCE_PATH + "/node-retries";
@@ -125,6 +127,8 @@ public class ProcessNodeExecutionController {
             labelKey = "api.automation.node.retry", allowedPrincipals = {PrincipalType.USER, PrincipalType.SERVICE},
             oauthScopes = NODE_RETRY_SCOPE)
     @RequiresPermissions(mode = PermissionMode.ALL, codes = NODE_RETRY)
+    @TianquanDataScope(menu = "tianji.page.processInstances", fallbackMenus = {"tianji.page.processCorrelations"},
+            mode = TianquanDataScope.Mode.WRITE)
     public ResponseEntity<NodeRetryResultDTO> retryProcessNode(
             @PathVariable("instanceId") @Pattern(regexp = INSTANCE_ID) String instanceId,
             @Valid @RequestBody NodeRetryCommand command, HttpServletRequest request) {

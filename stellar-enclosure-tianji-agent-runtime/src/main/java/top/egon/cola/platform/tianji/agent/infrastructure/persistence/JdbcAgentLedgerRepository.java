@@ -20,6 +20,8 @@ import top.egon.cola.platform.tianji.contract.agent.ListAgentRunsByCorrelationQu
 import top.egon.cola.platform.tianji.contract.agent.AgentContextMetadataDTO;
 import top.egon.cola.platform.tianji.contract.agent.AgentContextSnapshotDTO;
 import top.egon.cola.platform.tianji.contract.agent.AgentContextSnapshotsQuery;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeContext;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeSqlHelper;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -28,6 +30,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -75,7 +78,7 @@ final class JdbcAgentLedgerRepository {
     }
 
     Optional<RecoveryRunRow> recoveryRun(TrustedAgentActor actor, String runId) {
-        List<RecoveryRunRow> rows = jdbc.query("""
+        var sql = new StringBuilder("""
                 SELECT run_id,status,revision,attempt,
                     CASE WHEN pg_catalog.isfinite(deadline_at) THEN deadline_at END AS deadline_at,
                     CASE WHEN pg_catalog.isfinite(lease_expires_at) THEN lease_expires_at END AS lease_expires_at,
@@ -92,13 +95,18 @@ final class JdbcAgentLedgerRepository {
                         THEN result->>'sideEffectOutcome' END AS terminal_effect
                 FROM tianji_agent.agent_run
                 WHERE tenant_id=? AND subject_type=? AND subject_issuer=? AND subject_id=? AND run_id=?
-                LIMIT 2
-                """, (rs, row) -> new RecoveryRunRow(rs.getString("run_id"), rs.getString("status"),
-                rs.getObject("revision", Long.class), rs.getObject("attempt", Integer.class),
-                optionalInstant(rs, "deadline_at"), optionalInstant(rs, "lease_expires_at"),
-                rs.getBoolean("invalid_lease_time"), rs.getBoolean("has_lease_owner"), rs.getBoolean("has_lease_epoch"),
-                rs.getBoolean("cancel_requested"), rs.getString("safe_wait_reason"), rs.getString("terminal_effect")),
-                actor.tenantId(), actor.subjectType().name(), actor.issuerFingerprint(), actor.subjectId(), runId);
+                """);
+        var params = new ArrayList<Object>(List.of(actor.tenantId(), actor.subjectType().name(),
+                actor.issuerFingerprint(), actor.subjectId(), runId));
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        sql.append(" LIMIT 2");
+        List<RecoveryRunRow> rows = jdbc.query(sql.toString(),
+                (rs, row) -> new RecoveryRunRow(rs.getString("run_id"), rs.getString("status"),
+                        rs.getObject("revision", Long.class), rs.getObject("attempt", Integer.class),
+                        optionalInstant(rs, "deadline_at"), optionalInstant(rs, "lease_expires_at"),
+                        rs.getBoolean("invalid_lease_time"), rs.getBoolean("has_lease_owner"), rs.getBoolean("has_lease_epoch"),
+                        rs.getBoolean("cancel_requested"), rs.getString("safe_wait_reason"), rs.getString("terminal_effect")),
+                params.toArray());
         if (rows.size() > 1) {
             throw new AgentLedgerException(AgentErrorCodeEnum.TIANJI_DEPENDENCY_UNAVAILABLE,
                     "Agent recovery evidence is unavailable");
@@ -176,17 +184,22 @@ final class JdbcAgentLedgerRepository {
     }
 
     boolean ownedRunExists(TrustedAgentActor actor, String runId) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("""
-                SELECT EXISTS(SELECT 1 FROM tianji_agent.agent_run
-                    WHERE tenant_id=? AND subject_type=? AND subject_issuer=? AND subject_id=? AND run_id=?)
-                """, Boolean.class, actor.tenantId(), actor.subjectType().name(), actor.issuerFingerprint(), actor.subjectId(), runId));
+        var sql = new StringBuilder(
+                "SELECT EXISTS(SELECT 1 FROM tianji_agent.agent_run WHERE tenant_id=? AND subject_type=? AND subject_issuer=? AND subject_id=? AND run_id=?");
+        var params = new ArrayList<Object>(List.of(actor.tenantId(), actor.subjectType().name(),
+                actor.issuerFingerprint(), actor.subjectId(), runId));
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        sql.append(")");
+        return Boolean.TRUE.equals(jdbc.queryForObject(sql.toString(), Boolean.class, params.toArray()));
     }
 
     void insertDefinitionFamily(TrustedAgentActor actor, String key, Instant now) {
         jdbc.update("""
-                INSERT INTO tianji_agent.agent_definition (tenant_id, definition_key, created_at)
-                VALUES (?, ?, ?) ON CONFLICT (tenant_id, definition_key) DO NOTHING
-                """, actor.tenantId(), key, Timestamp.from(now));
+                INSERT INTO tianji_agent.agent_definition (tenant_id, definition_key, org_id, dept_id, create_user_id, created_at)
+                VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (tenant_id, definition_key) DO NOTHING
+                """, actor.tenantId(), key,
+                TianquanDataScopeContext.currentOrgId(), TianquanDataScopeContext.currentDeptId(),
+                TianquanDataScopeSqlHelper.currentCreateUserId(actor.subjectId()), Timestamp.from(now));
     }
 
     int insertDefinitionVersion(TrustedAgentActor actor, String key, long version, String hash,
@@ -214,30 +227,35 @@ final class JdbcAgentLedgerRepository {
     }
 
     Optional<StoredRun> byIdempotencyKey(TrustedAgentActor actor, String key) {
-        return jdbc.query("""
-                SELECT * FROM tianji_agent.agent_run
-                WHERE tenant_id = ? AND subject_type = ? AND subject_issuer = ? AND subject_id = ? AND idempotency_key = ?
-                """, runMapper(), actor.tenantId(), actor.subjectType().name(), actor.issuerFingerprint(), actor.subjectId(), key)
-                .stream().findFirst();
+        var sql = new StringBuilder(
+                "SELECT * FROM tianji_agent.agent_run WHERE tenant_id = ? AND subject_type = ? AND subject_issuer = ? AND subject_id = ? AND idempotency_key = ?");
+        var params = new ArrayList<Object>(List.of(actor.tenantId(), actor.subjectType().name(),
+                actor.issuerFingerprint(), actor.subjectId(), key));
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        return jdbc.query(sql.toString(), runMapper(), params.toArray()).stream().findFirst();
     }
 
     boolean lockOwnedSession(TrustedAgentActor actor, String sessionId) {
-        return !jdbc.query("""
-                SELECT 1 FROM tianji_agent.agent_session
-                WHERE tenant_id=? AND subject_type=? AND subject_issuer=? AND subject_id=? AND app_name='tianji' AND session_id=?
-                FOR KEY SHARE
-                """, (rs, row) -> 1, actor.tenantId(), actor.subjectType().name(), actor.issuerFingerprint(), actor.subjectId(), sessionId).isEmpty();
+        var sql = new StringBuilder(
+                "SELECT 1 FROM tianji_agent.agent_session WHERE tenant_id=? AND subject_type=? AND subject_issuer=? AND subject_id=? AND app_name='tianji' AND session_id=?");
+        var params = new ArrayList<Object>(List.of(actor.tenantId(), actor.subjectType().name(),
+                actor.issuerFingerprint(), actor.subjectId(), sessionId));
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        sql.append(" FOR KEY SHARE");
+        return !jdbc.query(sql.toString(), (rs, row) -> 1, params.toArray()).isEmpty();
     }
 
     Optional<StoredRun> run(TrustedAgentActor actor, String runId) {
-        return jdbc.query("""
-                SELECT * FROM tianji_agent.agent_run
-                WHERE tenant_id = ? AND subject_type = ? AND subject_issuer = ? AND subject_id = ? AND run_id = ?
-                """, runMapper(), actor.tenantId(), actor.subjectType().name(), actor.issuerFingerprint(), actor.subjectId(), runId)
-                .stream().findFirst();
+        var sql = new StringBuilder(
+                "SELECT * FROM tianji_agent.agent_run WHERE tenant_id = ? AND subject_type = ? AND subject_issuer = ? AND subject_id = ? AND run_id = ?");
+        var params = new ArrayList<Object>(List.of(actor.tenantId(), actor.subjectType().name(),
+                actor.issuerFingerprint(), actor.subjectId(), runId));
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        return jdbc.query(sql.toString(), runMapper(), params.toArray()).stream().findFirst();
     }
 
     Optional<StoredRun> runForUpdate(TrustedAgentActor actor, String runId) {
+        assertRunWriteAllowed(actor, runId);
         return jdbc.query("""
                 SELECT * FROM tianji_agent.agent_run
                 WHERE tenant_id = ? AND subject_type = ? AND subject_issuer = ? AND subject_id = ? AND run_id = ?
@@ -247,42 +265,51 @@ final class JdbcAgentLedgerRepository {
     }
 
     List<AgentRunDTO> list(TrustedAgentActor actor, Instant beforeCreatedAt, String beforeRunId, int limit) {
-        String base = "SELECT " + RUN_COLUMNS + " FROM tianji_agent.agent_run "
-                + "WHERE tenant_id=? AND subject_type=? AND subject_issuer=? AND subject_id=? ";
-        if (beforeCreatedAt == null) {
-            return jdbc.query(base + "ORDER BY created_at DESC, run_id DESC LIMIT ?", (rs, row) -> mapRun(rs),
-                    actor.tenantId(), actor.subjectType().name(), actor.issuerFingerprint(), actor.subjectId(), limit);
+        var sql = new StringBuilder("SELECT ").append(RUN_COLUMNS)
+                .append(" FROM tianji_agent.agent_run WHERE tenant_id=? AND subject_type=? AND subject_issuer=? AND subject_id=?");
+        var params = new ArrayList<Object>(List.of(actor.tenantId(), actor.subjectType().name(),
+                actor.issuerFingerprint(), actor.subjectId()));
+        if (beforeCreatedAt != null) {
+            sql.append(" AND (created_at,run_id) < (?,?)");
+            params.add(Timestamp.from(beforeCreatedAt));
+            params.add(beforeRunId);
         }
-        return jdbc.query(base + "AND (created_at,run_id) < (?,?) ORDER BY created_at DESC, run_id DESC LIMIT ?",
-                (rs, row) -> mapRun(rs), actor.tenantId(), actor.subjectType().name(), actor.issuerFingerprint(), actor.subjectId(),
-                Timestamp.from(beforeCreatedAt), beforeRunId, limit);
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        sql.append(" ORDER BY created_at DESC, run_id DESC LIMIT ?");
+        params.add(limit);
+        return jdbc.query(sql.toString(), (rs, row) -> mapRun(rs), params.toArray());
     }
 
     boolean hasCorrelationAnchor(TrustedAgentActor actor, ListAgentRunsByCorrelationQuery query,
                                  Instant createdAt, String runId) {
-        Boolean present = jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM tianji_agent.agent_run WHERE "
-                        + CORRELATION_SCOPE + " AND created_at=? AND run_id COLLATE \"C\"=?)", Boolean.class,
-                actor.tenantId(), actor.subjectType().name(), actor.issuerFingerprint(), actor.subjectId(),
-                query.correlationId(), utcOffset(query.fromInclusive()), utcOffset(query.toExclusive()),
-                utcOffset(createdAt), runId);
+        var sql = new StringBuilder("SELECT EXISTS (SELECT 1 FROM tianji_agent.agent_run WHERE ")
+                .append(CORRELATION_SCOPE).append(" AND created_at=? AND run_id COLLATE \"C\"=?");
+        var params = new ArrayList<Object>(List.of(actor.tenantId(), actor.subjectType().name(),
+                actor.issuerFingerprint(), actor.subjectId(), query.correlationId(),
+                utcOffset(query.fromInclusive()), utcOffset(query.toExclusive()), utcOffset(createdAt), runId));
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        sql.append(")");
+        Boolean present = jdbc.queryForObject(sql.toString(), Boolean.class, params.toArray());
         if (present == null) throw new DataRetrievalFailureException("Agent run correlation anchor is unavailable");
         return present;
     }
 
     List<CorrelationRunRow> correlationRuns(TrustedAgentActor actor, ListAgentRunsByCorrelationQuery query,
                                            Instant beforeCreatedAt, String beforeRunId, int limit) {
-        String select = "SELECT " + RUN_COLUMNS + ", correlation_id FROM tianji_agent.agent_run WHERE " + CORRELATION_SCOPE;
-        String order = " ORDER BY created_at DESC, run_id COLLATE \"C\" DESC LIMIT ?";
-        if (beforeCreatedAt == null) {
-            return jdbc.query(select + order, JdbcAgentLedgerRepository::correlationRun,
-                    actor.tenantId(), actor.subjectType().name(), actor.issuerFingerprint(), actor.subjectId(),
-                    query.correlationId(), utcOffset(query.fromInclusive()), utcOffset(query.toExclusive()), limit);
+        var sql = new StringBuilder("SELECT ").append(RUN_COLUMNS)
+                .append(", correlation_id FROM tianji_agent.agent_run WHERE ").append(CORRELATION_SCOPE);
+        var params = new ArrayList<Object>(List.of(actor.tenantId(), actor.subjectType().name(),
+                actor.issuerFingerprint(), actor.subjectId(), query.correlationId(),
+                utcOffset(query.fromInclusive()), utcOffset(query.toExclusive())));
+        if (beforeCreatedAt != null) {
+            sql.append(" AND (created_at,run_id COLLATE \"C\")<(?,?)");
+            params.add(utcOffset(beforeCreatedAt));
+            params.add(beforeRunId);
         }
-        return jdbc.query(select + " AND (created_at,run_id COLLATE \"C\")<(?,?)" + order,
-                JdbcAgentLedgerRepository::correlationRun,
-                actor.tenantId(), actor.subjectType().name(), actor.issuerFingerprint(), actor.subjectId(),
-                query.correlationId(), utcOffset(query.fromInclusive()), utcOffset(query.toExclusive()),
-                utcOffset(beforeCreatedAt), beforeRunId, limit);
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        sql.append(" ORDER BY created_at DESC, run_id COLLATE \"C\" DESC LIMIT ?");
+        params.add(limit);
+        return jdbc.query(sql.toString(), JdbcAgentLedgerRepository::correlationRun, params.toArray());
     }
 
     private static CorrelationRunRow correlationRun(ResultSet rs, int rowNumber) throws SQLException {
@@ -303,30 +330,35 @@ final class JdbcAgentLedgerRepository {
     record CorrelationRunRow(AgentRunDTO run, String correlationId, String storedRunId) { }
 
     Optional<ModelUsageRunRow> modelUsageRun(TrustedAgentActor actor, String runId) {
-        return jdbc.query("SELECT " + USAGE_RUN_COLUMNS + " FROM tianji_agent.agent_run WHERE "
-                        + RUN_OWNER + " AND run_id=?", JdbcAgentLedgerRepository::modelUsageRunRow,
-                actor.tenantId(), actor.subjectType().name(), actor.issuerFingerprint(), actor.subjectId(), runId)
-                .stream().findFirst();
+        var sql = new StringBuilder("SELECT ").append(USAGE_RUN_COLUMNS)
+                .append(" FROM tianji_agent.agent_run WHERE ").append(RUN_OWNER).append(" AND run_id=?");
+        var params = new ArrayList<Object>(List.of(actor.tenantId(), actor.subjectType().name(),
+                actor.issuerFingerprint(), actor.subjectId(), runId));
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        return jdbc.query(sql.toString(), JdbcAgentLedgerRepository::modelUsageRunRow, params.toArray()).stream().findFirst();
     }
 
     List<ModelUsageRunRow> modelUsageRuns(TrustedAgentActor actor, String correlationId, Instant fromInclusive,
                                         Instant toExclusive, Instant beforeCreatedAt, String beforeRunId, int limit) {
-        String query = "SELECT " + USAGE_RUN_COLUMNS + " FROM tianji_agent.agent_run WHERE " + RUN_OWNER
-                + " AND correlation_id COLLATE \"C\"=? AND created_at>=? AND created_at<?";
-        String order = " ORDER BY created_at DESC, run_id DESC LIMIT ?";
-        if (beforeCreatedAt == null) {
-            return jdbc.query(query + order, JdbcAgentLedgerRepository::modelUsageRunRow,
-                    actor.tenantId(), actor.subjectType().name(), actor.issuerFingerprint(), actor.subjectId(),
-                    correlationId, Timestamp.from(fromInclusive), Timestamp.from(toExclusive), limit);
+        var sql = new StringBuilder("SELECT ").append(USAGE_RUN_COLUMNS)
+                .append(" FROM tianji_agent.agent_run WHERE ").append(RUN_OWNER)
+                .append(" AND correlation_id COLLATE \"C\"=? AND created_at>=? AND created_at<?");
+        var params = new ArrayList<Object>(List.of(actor.tenantId(), actor.subjectType().name(),
+                actor.issuerFingerprint(), actor.subjectId(), correlationId,
+                Timestamp.from(fromInclusive), Timestamp.from(toExclusive)));
+        if (beforeCreatedAt != null) {
+            sql.append(" AND (created_at,run_id)<(?,?)");
+            params.add(Timestamp.from(beforeCreatedAt));
+            params.add(beforeRunId);
         }
-        return jdbc.query(query + " AND (created_at,run_id)<(?,?)" + order, JdbcAgentLedgerRepository::modelUsageRunRow,
-                actor.tenantId(), actor.subjectType().name(), actor.issuerFingerprint(), actor.subjectId(),
-                correlationId, Timestamp.from(fromInclusive), Timestamp.from(toExclusive),
-                Timestamp.from(beforeCreatedAt), beforeRunId, limit);
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        sql.append(" ORDER BY created_at DESC, run_id DESC LIMIT ?");
+        params.add(limit);
+        return jdbc.query(sql.toString(), JdbcAgentLedgerRepository::modelUsageRunRow, params.toArray());
     }
 
     List<ModelUsageSlotRow> modelUsageSlots(TrustedAgentActor actor, String runId, String afterReservationId, int limit) {
-        String query = """
+        var sql = new StringBuilder("""
                 SELECT b.reservation_id,b.lease_epoch,b.state AS budget_state,b.created_at AS reserved_at,
                     u.reservation_id IS NOT NULL AS tracked,u.lease_epoch AS usage_epoch,u.state AS usage_state,
                     u.model_route_ref,u.model_name,u.price_version_ref,u.currency,u.actual_input_tokens,
@@ -337,15 +369,17 @@ final class JdbcAgentLedgerRepository {
                     AND u.reservation_id=b.reservation_id
                 WHERE r.tenant_id=? AND r.subject_type=? AND r.subject_issuer=? AND r.subject_id=? AND r.run_id=?
                     AND b.kind='MODEL'
-                """;
-        String order = " ORDER BY b.reservation_id COLLATE \"C\" LIMIT ?";
-        if (afterReservationId == null) {
-            return jdbc.query(query + order, JdbcAgentLedgerRepository::modelUsageSlotRow,
-                    actor.tenantId(), actor.subjectType().name(), actor.issuerFingerprint(), actor.subjectId(), runId, limit);
+                """);
+        var params = new ArrayList<Object>(List.of(actor.tenantId(), actor.subjectType().name(),
+                actor.issuerFingerprint(), actor.subjectId(), runId));
+        if (afterReservationId != null) {
+            sql.append(" AND b.reservation_id COLLATE \"C\">?");
+            params.add(afterReservationId);
         }
-        return jdbc.query(query + " AND b.reservation_id COLLATE \"C\">?" + order,
-                JdbcAgentLedgerRepository::modelUsageSlotRow, actor.tenantId(), actor.subjectType().name(),
-                actor.issuerFingerprint(), actor.subjectId(), runId, afterReservationId, limit);
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard("r"));
+        sql.append(" ORDER BY b.reservation_id COLLATE \"C\" LIMIT ?");
+        params.add(limit);
+        return jdbc.query(sql.toString(), JdbcAgentLedgerRepository::modelUsageSlotRow, params.toArray());
     }
 
     private static ModelUsageRunRow modelUsageRunRow(ResultSet rs, int index) throws SQLException {
@@ -383,12 +417,14 @@ final class JdbcAgentLedgerRepository {
                 INSERT INTO tianji_agent.agent_run
                     (tenant_id, run_id, definition_key, definition_version, subject_type, subject_issuer, subject_id,
                      idempotency_key, request_hash, session_id, correlation_id, status, revision,
-                     last_event_sequence, deadline_at, execution_snapshot, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'QUEUED', ?, 1, ?, CAST(? AS jsonb), ?)
+                     last_event_sequence, deadline_at, execution_snapshot, org_id, dept_id, create_user_id, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'QUEUED', ?, 1, ?, CAST(? AS jsonb), ?, ?, ?, ?)
                 ON CONFLICT (tenant_id, subject_type, subject_issuer, subject_id, idempotency_key) DO NOTHING
                 """, actor.tenantId(), runId, definitionKey, definitionVersion, actor.subjectType().name(),
                 actor.issuerFingerprint(), actor.subjectId(), idempotencyKey, requestHash, sessionId, correlationId,
-                initialRevision, Timestamp.from(deadline), snapshot, Timestamp.from(now));
+                initialRevision, Timestamp.from(deadline), snapshot,
+                TianquanDataScopeContext.currentOrgId(), TianquanDataScopeContext.currentDeptId(),
+                TianquanDataScopeSqlHelper.currentCreateUserId(actor.subjectId()), Timestamp.from(now));
     }
 
     Optional<StoredRun> claim(TrustedAgentActor actor, String runId, long expectedRevision,
@@ -634,6 +670,7 @@ final class JdbcAgentLedgerRepository {
     }
 
     Optional<StoredRun> requestRunningCancellation(TrustedAgentActor actor, String runId, long expectedRevision) {
+        assertRunWriteAllowed(actor, runId);
         return jdbc.query("""
                 UPDATE tianji_agent.agent_run
                 SET cancel_requested_at = clock_timestamp(), revision = revision + 1,
@@ -647,6 +684,7 @@ final class JdbcAgentLedgerRepository {
 
     Optional<StoredRun> cancelNotRunning(TrustedAgentActor actor, String runId, long expectedRevision,
                                          String resultJson) {
+        assertRunWriteAllowed(actor, runId);
         return jdbc.query("""
                 UPDATE tianji_agent.agent_run
                 SET status = 'CANCELLED', cancel_requested_at = COALESCE(cancel_requested_at, clock_timestamp()),
@@ -659,6 +697,20 @@ final class JdbcAgentLedgerRepository {
                 RETURNING *
                 """, runMapper(), resultJson, actor.tenantId(), actor.subjectType().name(), actor.issuerFingerprint(), actor.subjectId(),
                 runId, expectedRevision).stream().findFirst();
+    }
+
+    private void assertRunWriteAllowed(TrustedAgentActor actor, String runId) {
+        if (TianquanDataScopeContext.currentQueryScope() == null && TianquanDataScopeContext.currentActionScope() == null) {
+            return;
+        }
+        jdbc.query("""
+                SELECT org_id, dept_id, create_user_id FROM tianji_agent.agent_run
+                WHERE tenant_id = ? AND subject_type = ? AND subject_issuer = ? AND subject_id = ? AND run_id = ?
+                """, (rs, row) -> {
+            TianquanDataScopeContext.assertWriteAllowed(
+                    rs.getLong("org_id"), rs.getLong("dept_id"), null, rs.getString("create_user_id"));
+            return Boolean.TRUE;
+        }, actor.tenantId(), actor.subjectType().name(), actor.issuerFingerprint(), actor.subjectId(), runId);
     }
 
     boolean lockRunForBudget(TrustedAgentActor actor, String runId) {
@@ -810,25 +862,33 @@ final class JdbcAgentLedgerRepository {
     }
 
     Optional<ContextRow> contextSnapshot(TrustedAgentActor actor, String runId, String reservationId) {
-        return jdbc.query("""
+        var sql = new StringBuilder("""
                 SELECT c.*, b.kind AS budget_kind, b.lease_epoch AS budget_lease_epoch FROM tianji_agent.agent_context_snapshot c
                 JOIN tianji_agent.agent_run r ON r.tenant_id=c.tenant_id AND r.run_id=c.run_id
                 JOIN tianji_agent.agent_budget_reservation b ON b.tenant_id=c.tenant_id AND b.run_id=c.run_id AND b.reservation_id=c.reservation_id
                 WHERE r.tenant_id=? AND r.subject_type=? AND r.subject_issuer=? AND r.subject_id=? AND r.run_id=?
                   AND c.reservation_id=?
-                """, contextMapper(actor), actor.tenantId(), actor.subjectType().name(), actor.issuerFingerprint(), actor.subjectId(), runId, reservationId).stream().findFirst();
+                """);
+        var params = new ArrayList<Object>(List.of(actor.tenantId(), actor.subjectType().name(),
+                actor.issuerFingerprint(), actor.subjectId(), runId, reservationId));
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard("r"));
+        return jdbc.query(sql.toString(), contextMapper(actor), params.toArray()).stream().findFirst();
     }
 
     List<ContextRow> contextSnapshots(TrustedAgentActor actor, AgentContextSnapshotsQuery query) {
-        return jdbc.query("""
+        var sql = new StringBuilder("""
                 SELECT c.*, b.kind AS budget_kind, b.lease_epoch AS budget_lease_epoch FROM tianji_agent.agent_context_snapshot c
                 JOIN tianji_agent.agent_run r ON r.tenant_id=c.tenant_id AND r.run_id=c.run_id
                 JOIN tianji_agent.agent_budget_reservation b ON b.tenant_id=c.tenant_id AND b.run_id=c.run_id AND b.reservation_id=c.reservation_id
                 WHERE r.tenant_id=? AND r.subject_type=? AND r.subject_issuer=? AND r.subject_id=? AND r.run_id=?
                   AND c.model_call_number>?
-                ORDER BY c.model_call_number LIMIT ?
-                """, contextMapper(actor), actor.tenantId(), actor.subjectType().name(), actor.issuerFingerprint(), actor.subjectId(),
-                query.runId(), query.afterModelCall(), query.limit() + 1);
+                """);
+        var params = new ArrayList<Object>(List.of(actor.tenantId(), actor.subjectType().name(),
+                actor.issuerFingerprint(), actor.subjectId(), query.runId(), query.afterModelCall()));
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard("r"));
+        sql.append(" ORDER BY c.model_call_number LIMIT ?");
+        params.add(query.limit() + 1);
+        return jdbc.query(sql.toString(), contextMapper(actor), params.toArray());
     }
 
     ContextHistoryRows sessionContextHistory(TrustedAgentActor actor, String sessionId) {

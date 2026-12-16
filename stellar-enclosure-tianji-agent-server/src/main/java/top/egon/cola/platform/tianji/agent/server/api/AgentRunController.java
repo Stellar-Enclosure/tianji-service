@@ -34,6 +34,7 @@ import top.egon.cola.platform.tianji.contract.agent.GetAgentRunQuery;
 import top.egon.cola.platform.tianji.contract.agent.ListAgentRunsByCorrelationQuery;
 import top.egon.cola.platform.tianji.contract.agent.ListAgentRunsQuery;
 import top.egon.cola.platform.tianji.contract.agent.StartAgentRunCommand;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScope;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionManifest;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.ResourceType;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.PermissionResource;
@@ -52,6 +53,7 @@ import java.util.Set;
         entityDomainCode = "tianji-agent",
         entityDomainName = "天机智能体运行时实体域",
         interfaceGroupCode = "tianji-agent")
+@TianquanDataScope(menu = "tianji.page.runs")
 public class AgentRunController {
     private static final Set<String> CORRELATION_FILTER = Set.of("correlationId", "fromInclusive", "toExclusive");
     private static final Set<String> CORRELATION_PARAMETERS = Set.of("correlationId", "fromInclusive", "toExclusive", "cursor");
@@ -88,6 +90,7 @@ public class AgentRunController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = TianjiAgentPermissions.START_SCOPE)
     @RequiresPermissions(codes = TianjiAgentPermissions.START)
+    @TianquanDataScope(menu = "tianji.page.runs", mode = TianquanDataScope.Mode.WRITE)
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<AgentRunDTO> start(@RequestBody @Valid StartAgentRunCommand command) {
         var authorized = access.require(TianjiAgentPermissions.START_API);
@@ -102,6 +105,7 @@ public class AgentRunController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = {TianjiAgentPermissions.START_SCOPE, TianjiAgentPermissions.READ_SCOPE})
     @RequiresPermissions(codes = {TianjiAgentPermissions.START, TianjiAgentPermissions.READ})
+    @TianquanDataScope(menu = "tianji.page.runs", mode = TianquanDataScope.Mode.WRITE)
     @PostMapping(path = "/with-session", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<AgentRunDTO> startWithSession(@RequestBody @Valid StartAgentRunCommand command) {
         var authorized = access.require(TianjiAgentPermissions.SESSION_START_API);
@@ -171,6 +175,7 @@ public class AgentRunController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = TianjiAgentPermissions.CANCEL_SCOPE)
     @RequiresPermissions(codes = TianjiAgentPermissions.CANCEL)
+    @TianquanDataScope(menu = "tianji.page.runs", mode = TianquanDataScope.Mode.WRITE)
     @PostMapping(path = "/{runId}/cancel", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<CancelAgentRunResult> cancel(@PathVariable String runId,
                                                        @RequestBody CancelAgentRunCommand command) {

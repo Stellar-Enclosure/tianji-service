@@ -12,6 +12,8 @@ import top.egon.cola.platform.tianji.contract.orchestration.automation.ProcessTy
 import top.egon.cola.platform.tianji.process.server.error.ProcessResourceNotFoundException;
 import top.egon.cola.platform.tianji.process.server.identity.ProcessActor;
 import top.egon.cola.platform.tianji.process.server.release.AutomationAdmissionProofVO;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeContext;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeSqlHelper;
 
 import java.nio.charset.StandardCharsets;
 import java.sql.ResultSet;
@@ -19,6 +21,7 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -62,48 +65,70 @@ public class ProcessInstanceBindingStore {
         requireTransaction(true);
         requireBinding(binding);
         int count = jdbc.update("INSERT INTO " + bindings + " (" + COLUMNS
-                        + ") VALUES (?,?,?,?,?,?,?,'AUTOMATION_V2',?::jsonb,?,?,?,?,'START',?,?,?, ?,?::jsonb,?)",
+                        + ", org_id, dept_id, create_user_id) VALUES (?,?,?,?,?,?,?,'AUTOMATION_V2',?::jsonb,?,?,?,?,'START',?,?,?, ?,?::jsonb,?,?,?,?)",
                 binding.getTenantId(), binding.getInstanceId(), binding.getReleaseKey(), binding.getDefinitionKey(),
                 binding.getOwner().subjectType().name(), binding.getOwner().issuerFingerprint(), binding.getOwner().subjectId(),
                 text(binding.getEffectiveManifest(), MAX_CONFIGURATION_BYTES), binding.getConfigurationSha256(),
                 binding.getStartRequestSha256(), utc(binding.getSubmittedAt()), binding.getActivationRevision(),
                 binding.getSourceCommandId(), binding.getResolvedStartSha256(), binding.getAdmissionKind().name(),
-                binding.getSourceEventReceiptId(), text(encodeProof(binding.getProof()), MAX_EVIDENCE_BYTES), utc(binding.getAdmittedAt()));
+                binding.getSourceEventReceiptId(), text(encodeProof(binding.getProof()), MAX_EVIDENCE_BYTES), utc(binding.getAdmittedAt()),
+                TianquanDataScopeContext.currentOrgId(), TianquanDataScopeContext.currentDeptId(),
+                TianquanDataScopeSqlHelper.currentCreateUserId(binding.getOwner().subjectId()));
         if (count != 1) throw unavailable();
     }
 
     public Optional<AutomationInstanceBindingBO> find(long tenantId, @NotNull String instanceId) {
         requireTransaction(false);
-        return jdbc.query("SELECT " + COLUMNS + " FROM " + bindings + " WHERE tenant_id=? AND instance_id=?",
-                this::row, tenantId, instanceId).stream().findFirst();
+        var sql = new StringBuilder("SELECT ").append(COLUMNS).append(" FROM ").append(bindings)
+                .append(" WHERE tenant_id=? AND instance_id=?");
+        var params = new ArrayList<Object>(List.of(tenantId, instanceId));
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        return jdbc.query(sql.toString(), this::row, params.toArray()).stream().findFirst();
     }
 
     public AutomationInstanceBindingBO lockRoot(long tenantId, @NotNull String instanceId) {
         requireTransaction(true);
+        if (TianquanDataScopeContext.currentQueryScope() != null || TianquanDataScopeContext.currentActionScope() != null) {
+            jdbc.query("SELECT org_id,dept_id,create_user_id FROM " + bindings + " WHERE tenant_id=? AND instance_id=? FOR UPDATE",
+                    (row, index) -> {
+                        TianquanDataScopeContext.assertWriteAllowed(
+                                row.getLong("org_id"), row.getLong("dept_id"), null, row.getString("create_user_id"));
+                        return Boolean.TRUE;
+                    }, tenantId, instanceId);
+        }
         return jdbc.query("SELECT " + COLUMNS + " FROM " + bindings + " WHERE tenant_id=? AND instance_id=? FOR UPDATE",
                 this::row, tenantId, instanceId).stream().findFirst().orElseThrow(ProcessResourceNotFoundException::new);
     }
 
     Optional<String> findRawDigest(ProcessActor actor, String commandId) {
         requireTransaction(false);
-        return jdbc.query("SELECT start_request_sha256 FROM " + bindings + " WHERE tenant_id=? AND owner_type=?"
-                        + " AND owner_issuer=? AND owner_id=? AND source_command_type='START' AND source_command_id=?",
-                (rows, index) -> rows.getString(1), actor.tenantId(), actor.subjectType().name(), actor.issuerFingerprint(), actor.subjectId(),
-                commandId).stream().findFirst();
+        var sql = new StringBuilder("SELECT start_request_sha256 FROM ").append(bindings)
+                .append(" WHERE tenant_id=? AND owner_type=? AND owner_issuer=? AND owner_id=?")
+                .append(" AND source_command_type='START' AND source_command_id=?");
+        var params = new ArrayList<Object>(List.of(actor.tenantId(), actor.subjectType().name(), actor.issuerFingerprint(),
+                actor.subjectId(), commandId));
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        return jdbc.query(sql.toString(), (rows, index) -> rows.getString(1), params.toArray()).stream().findFirst();
     }
 
     Optional<AutomationInstanceBindingBO> findByCommand(ProcessActor actor, String commandId) {
         requireTransaction(false);
-        return jdbc.query("SELECT " + COLUMNS + " FROM " + bindings + " WHERE tenant_id=? AND owner_type=?"
-                        + " AND owner_issuer=? AND owner_id=? AND source_command_type='START' AND source_command_id=?",
-                this::row, actor.tenantId(), actor.subjectType().name(), actor.issuerFingerprint(), actor.subjectId(),
-                commandId).stream().findFirst();
+        var sql = new StringBuilder("SELECT ").append(COLUMNS).append(" FROM ").append(bindings)
+                .append(" WHERE tenant_id=? AND owner_type=? AND owner_issuer=? AND owner_id=?")
+                .append(" AND source_command_type='START' AND source_command_id=?");
+        var params = new ArrayList<Object>(List.of(actor.tenantId(), actor.subjectType().name(), actor.issuerFingerprint(),
+                actor.subjectId(), commandId));
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        return jdbc.query(sql.toString(), this::row, params.toArray()).stream().findFirst();
     }
 
     Optional<ProcessActor> findOwner(long tenantId, String instanceId) {
         requireTransaction(false);
-        return jdbc.query("SELECT owner_type,owner_issuer,owner_id FROM " + bindings + " WHERE tenant_id=? AND instance_id=?",
-                (rs, index) -> owner(tenantId, rs), tenantId, instanceId).stream().findFirst();
+        var sql = new StringBuilder("SELECT owner_type,owner_issuer,owner_id FROM ").append(bindings)
+                .append(" WHERE tenant_id=? AND instance_id=?");
+        var params = new ArrayList<Object>(List.of(tenantId, instanceId));
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        return jdbc.query(sql.toString(), (rs, index) -> owner(tenantId, rs), params.toArray()).stream().findFirst();
     }
 
     Optional<NativeDefinitionVO> nativeDefinition(long tenantId, String releaseVersion, String definitionKey) {

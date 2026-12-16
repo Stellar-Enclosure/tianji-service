@@ -8,11 +8,15 @@ import top.egon.cola.platform.tianji.agent.domain.AgentRunLease;
 import top.egon.cola.platform.tianji.agent.domain.TrustedAgentActor;
 import top.egon.cola.platform.tianji.agent.infrastructure.adk.session.PostgresAdkSessionService.FirstInputCheckpointBO;
 import top.egon.cola.platform.tianji.contract.agent.AgentErrorCodeEnum;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeContext;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeSqlHelper;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -95,10 +99,12 @@ final class JdbcAdkSessionRepository {
         return jdbc.update("""
                 INSERT INTO tianji_agent.agent_session
                     (tenant_id, subject_type, subject_issuer, subject_id, app_name, session_id, session_state, state_codec_version,
-                     created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, clock_timestamp(), clock_timestamp())
+                     org_id, dept_id, create_user_id, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?, ?, clock_timestamp(), clock_timestamp())
                 ON CONFLICT DO NOTHING
-                """, actor.tenantId(), type(), actor.issuerFingerprint(), actor.subjectId(), app, id, state, codecVersion);
+                """, actor.tenantId(), type(), actor.issuerFingerprint(), actor.subjectId(), app, id, state, codecVersion,
+                TianquanDataScopeContext.currentOrgId(), TianquanDataScopeContext.currentDeptId(),
+                TianquanDataScopeSqlHelper.currentCreateUserId(actor.subjectId()));
     }
 
     void insertLease(String id) {
@@ -110,22 +116,33 @@ final class JdbcAdkSessionRepository {
     }
 
     Optional<SessionRow> session(String id, boolean lock) {
-        String sql = "SELECT session_id, session_state::text AS session_state, state_codec_version, revision, last_event_sequence, updated_at "
-                + "FROM tianji_agent.agent_session WHERE tenant_id=? AND subject_type=? AND subject_issuer=? AND subject_id=? "
-                + "AND app_name=? AND session_id=?" + (lock ? " FOR UPDATE" : "");
-        return jdbc.query(sql, (rs, row) -> sessionRow(rs), key(id)).stream().findFirst();
+        var sql = new StringBuilder(
+                "SELECT session_id, session_state::text AS session_state, state_codec_version, revision, last_event_sequence, updated_at "
+                        + "FROM tianji_agent.agent_session WHERE tenant_id=? AND subject_type=? AND subject_issuer=? AND subject_id=? "
+                        + "AND app_name=? AND session_id=?");
+        var params = new ArrayList<Object>(Arrays.asList(key(id)));
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        if (lock) {
+            sql.append(" FOR UPDATE");
+        }
+        return jdbc.query(sql.toString(), (rs, row) -> sessionRow(rs), params.toArray()).stream().findFirst();
     }
 
     List<SessionRow> sessions(int limit) {
-        return jdbc.query("""
+        var sql = new StringBuilder("""
                 SELECT session_id, '{}' AS session_state, 1 AS state_codec_version, revision, last_event_sequence, updated_at
                 FROM tianji_agent.agent_session
                 WHERE tenant_id=? AND subject_type=? AND subject_issuer=? AND subject_id=? AND app_name=?
-                ORDER BY updated_at DESC, session_id DESC LIMIT ?
-                """, (rs, row) -> sessionRow(rs), actor.tenantId(), type(), actor.issuerFingerprint(), actor.subjectId(), app, limit);
+                """);
+        var params = new ArrayList<Object>(List.of(actor.tenantId(), type(), actor.issuerFingerprint(), actor.subjectId(), app));
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        sql.append(" ORDER BY updated_at DESC, session_id DESC LIMIT ?");
+        params.add(limit);
+        return jdbc.query(sql.toString(), (rs, row) -> sessionRow(rs), params.toArray());
     }
 
     int delete(String id) {
+        assertSessionWriteAllowed(id);
         return jdbc.update("DELETE FROM tianji_agent.agent_session WHERE tenant_id=? AND subject_type=? "
                 + "AND subject_issuer=? AND subject_id=? AND app_name=? AND session_id=?", key(id));
     }
@@ -244,6 +261,7 @@ final class JdbcAdkSessionRepository {
     }
 
     SessionRow updateSession(String id, long expectedRevision, long sequence, String state, int codecVersion) {
+        assertSessionWriteAllowed(id);
         return jdbc.query("""
                 UPDATE tianji_agent.agent_session
                 SET session_state=CAST(? AS jsonb), state_codec_version=?, revision=revision+1,
@@ -253,6 +271,20 @@ final class JdbcAdkSessionRepository {
                 """, (rs, row) -> sessionRow(rs), state, codecVersion, sequence, actor.tenantId(), type(), actor.issuerFingerprint(), actor.subjectId(), app,
                 id, expectedRevision).stream().findFirst()
                 .orElseThrow(() -> new IllegalStateException("ADK session revision changed while locked"));
+    }
+
+    private void assertSessionWriteAllowed(String id) {
+        if (TianquanDataScopeContext.currentQueryScope() == null && TianquanDataScopeContext.currentActionScope() == null) {
+            return;
+        }
+        jdbc.query("""
+                SELECT org_id, dept_id, create_user_id FROM tianji_agent.agent_session
+                WHERE tenant_id=? AND subject_type=? AND subject_issuer=? AND subject_id=? AND app_name=? AND session_id=?
+                """, (rs, row) -> {
+            TianquanDataScopeContext.assertWriteAllowed(
+                    rs.getLong("org_id"), rs.getLong("dept_id"), null, rs.getString("create_user_id"));
+            return Boolean.TRUE;
+        }, key(id));
     }
 
     Map<String, ScopeValue> scopeState() {

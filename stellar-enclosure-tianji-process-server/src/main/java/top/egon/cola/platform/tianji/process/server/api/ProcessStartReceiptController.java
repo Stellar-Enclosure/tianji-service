@@ -23,6 +23,7 @@ import top.egon.cola.platform.tianji.contract.orchestration.ProcessStartReceiptD
 import top.egon.cola.platform.tianji.process.server.execution.ProcessExecutionService;
 import top.egon.cola.platform.tianji.process.server.security.TianjiProcessAccess;
 import top.egon.cola.platform.tianji.process.server.security.TianjiProcessPermissions;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScope;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionManifest;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.ResourceType;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.PermissionResource;
@@ -44,6 +45,7 @@ import java.util.Set;
         entityDomainName = "天机流程与案例编排实体域",
         interfaceGroupCode = "tianji-process")
 @RequiredArgsConstructor(onConstructor_ = @Autowired)
+@TianquanDataScope(menu = "tianji.page.processInstances", fallbackMenus = {"tianji.page.processCorrelations"})
 public class ProcessStartReceiptController {
     public static final String PATH = "/api/tianji/v1/process-start-receipts";
     private static final Set<String> QUERY_PARAMETERS = Set.of("commandId", "requestSha256");

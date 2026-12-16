@@ -31,6 +31,8 @@ public final class ToolExecutionStorageVerifier {
     static final String FILE = "V13__add_tool_execution_journal.sql";
     static final String RESULT_ACCESS_FILE = "V14__add_tool_result_access_journal.sql";
     private static final String RUNTIME_FILE = "V17__add_runtime_safety_receipts.sql";
+    private static final String DATASCOPE_VERSION = "19";
+    private static final String DATASCOPE_FILE = "V19__add_datascope_columns.sql";
     private static final String CAPABILITY = "agent_tool_capability", INTENT = "agent_tool_action_intent", INVOCATION = "agent_tool_invocation",
             ACCESS = "agent_tool_result_access", RUNTIME_CALL = "agent_runtime_call_receipt";
     private static final Set<String> TABLES = Set.of(CAPABILITY, INTENT, INVOCATION);
@@ -182,12 +184,21 @@ public final class ToolExecutionStorageVerifier {
             String version = rs.getString("version");
             String script = rs.getString("script");
             int index = installed.size();
-            // V18 changes Memory receipts only. The complete V17 tool profile accepts exactly this checked tail.
-            // Older legacy prefixes keep their existing treatment of unrelated, successful extra migrations.
+            // V18 changes Memory receipts only; V19 adds DataScope columns to agent_definition/agent_run/agent_session.
+            // The complete V17 tool profile accepts these checked additive tails in order.
             if (MemoryStorageVerifier.RECEIPT_EPOCH_FILE.equals(script)
                     || MemoryStorageVerifier.RECEIPT_EPOCH_VERSION.equals(version) && index >= MIGRATIONS.size()) {
                 if (index != MIGRATIONS.size() || !unknownVersion.isEmpty()
                         || !MemoryStorageVerifier.matchesReceiptEpochHistory(rs)) throw invalid();
+                installed.add(script);
+                return;
+            }
+            if (DATASCOPE_FILE.equals(script)
+                    || DATASCOPE_VERSION.equals(version) && index >= MIGRATIONS.size() + 1) {
+                if (index != MIGRATIONS.size() + 1 || !unknownVersion.isEmpty()
+                        || !"SQL".equals(rs.getString("type")) || !DATASCOPE_FILE.equals(script)
+                        || rs.getObject("checksum") == null
+                        || MemoryStorageVerifier.checksum(migration(DATASCOPE_FILE)) != rs.getInt("checksum")) throw invalid();
                 installed.add(script);
                 return;
             }

@@ -27,6 +27,8 @@ import top.egon.cola.platform.tianji.process.server.release.AutomationModelValid
 import top.egon.cola.platform.tianji.process.server.release.ValidatedProcessModel.Type;
 import top.egon.cola.platform.tianji.process.server.release.ValidatedProcessModel.ValueType;
 import top.egon.cola.platform.tianji.process.server.release.draft.ProcessDraftBO;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeContext;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeSqlHelper;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -104,10 +106,13 @@ public class AutomationReleaseStore {
         }
         int written = jdbc.update("""
                 INSERT INTO %s (tenant_id,release_key,root_definition_key,source_descriptor,source_sha256,compiler_version,
-                  compiled_sha256,created_at,source_draft_id,source_draft_revision,draft_content_sha256,dependency_manifest,dependency_sha256)
-                VALUES (?,?,?,?::jsonb,?,?,?,?,?,?,?,?::jsonb,?)
+                  compiled_sha256,org_id,dept_id,create_user_id,created_at,source_draft_id,source_draft_revision,draft_content_sha256,dependency_manifest,dependency_sha256)
+                VALUES (?,?,?,?::jsonb,?,?,?,?,?,?,?,?,?,?,?::jsonb,?)
                 """.formatted(releases), evidence.tenantId(), releaseVersion, evidence.rootDefinitionKey(), descriptor.source,
-                evidence.sourceSha256(), evidence.compilerVersion(), evidence.compiledSha256(), stamp(now), draft.getDraftId(),
+                evidence.sourceSha256(), evidence.compilerVersion(), evidence.compiledSha256(),
+                TianquanDataScopeContext.currentOrgId(), TianquanDataScopeContext.currentDeptId(),
+                TianquanDataScopeSqlHelper.currentCreateUserId(draft.getOwner().subjectId()),
+                stamp(now), draft.getDraftId(),
                 draft.getRevision(), draft.getContentSha256(), descriptor.dependencies, evidence.dependencySha256());
         if (written != 1) throw new IllegalStateException("Automation release insert did not write one row");
     }
@@ -116,6 +121,16 @@ public class AutomationReleaseStore {
                      @NotNull Instant now) {
         requireWriting();
         ProcessActor owner = draft.getOwner();
+        if (TianquanDataScopeContext.currentQueryScope() != null || TianquanDataScopeContext.currentActionScope() != null) {
+            jdbc.query("""
+                    SELECT org_id,dept_id,create_user_id FROM %s
+                    WHERE tenant_id=? AND owner_type=? AND owner_issuer=?::char(64) COLLATE "C" AND owner_id=? AND draft_id=?
+                    """.formatted(drafts), (row, index) -> {
+                TianquanDataScopeContext.assertWriteAllowed(
+                        row.getLong("org_id"), row.getLong("dept_id"), null, row.getString("create_user_id"));
+                return Boolean.TRUE;
+            }, owner.tenantId(), owner.subjectType().name(), owner.issuerFingerprint(), owner.subjectId(), draft.getDraftId());
+        }
         int written = jdbc.update("""
                 UPDATE %s SET state='PUBLISHED',revision=revision+1,published_release_key=?,published_revision=revision,
                   publish_command_id=?,published_at=?,last_command_id=?,updated_at=?
@@ -128,7 +143,7 @@ public class AutomationReleaseStore {
     }
 
     public Optional<ImmutableReleaseVO> find(long tenantId, @NotNull String releaseVersion) {
-        return jdbc.query("""
+        var sql = new StringBuilder("""
                 SELECT release.root_definition_key,release.source_descriptor::text,release.source_sha256,
                   release.compiler_version,release.compiled_sha256,release.created_at,release.source_draft_id,
                   release.source_draft_revision,release.draft_content_sha256,release.dependency_manifest::text,
@@ -140,7 +155,11 @@ public class AutomationReleaseStore {
                   AND origin.published_release_key=release.release_key AND origin.published_revision=release.source_draft_revision
                   AND origin.content_sha256=release.draft_content_sha256 AND origin.published_at=release.created_at
                 WHERE release.tenant_id=? AND release.release_key=?
-                """.formatted(releases, drafts), (row, index) -> {
+                """.formatted(releases, drafts));
+        var params = new ArrayList<Object>(List.of(tenantId, releaseVersion));
+        TianquanDataScopeSqlHelper.appendReadPredicate(
+                sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard("release"));
+        return jdbc.query(sql.toString(), (row, index) -> {
             if (!row.getBoolean("sealed_origin_matches")) {
                 throw new IllegalStateException("Stored automation release does not match its sealed source revision");
             }
@@ -164,7 +183,7 @@ public class AutomationReleaseStore {
             } catch (IllegalArgumentException | tools.jackson.core.JacksonException malformed) {
                 throw new IllegalStateException("Stored automation release descriptor is invalid");
             }
-        }, tenantId, releaseVersion).stream().findFirst();
+        }, params.toArray()).stream().findFirst();
     }
 
     public static DraftContentVO copyContent(@NotNull @Valid AutomationModelSourceVO source) {

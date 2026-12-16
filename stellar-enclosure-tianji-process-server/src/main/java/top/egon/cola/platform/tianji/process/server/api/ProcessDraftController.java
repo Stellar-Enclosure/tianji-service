@@ -42,6 +42,7 @@ import top.egon.cola.platform.tianji.process.server.identity.ProcessActor;
 import top.egon.cola.platform.tianji.process.server.release.draft.ProcessDraftService;
 import top.egon.cola.platform.tianji.process.server.release.taxonomy.ProcessTaxonomyService;
 import top.egon.cola.platform.tianji.process.server.security.TianjiProcessAccess;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScope;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionManifest;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.ResourceType;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.PermissionResource;
@@ -66,6 +67,7 @@ import static top.egon.cola.platform.tianji.process.server.security.TianjiProces
         entityDomainName = "天机流程与案例编排实体域",
         interfaceGroupCode = "tianji-process")
 @RequiredArgsConstructor(onConstructor_ = @Autowired)
+@TianquanDataScope(menu = "tianji.page.defs")
 public class ProcessDraftController {
     public static final String CREATE_PATH = "/api/tianji/v2/process-definitions/{definitionKey}/drafts";
     public static final String DRAFT_PATH = "/api/tianji/v2/process-drafts/{draftId}";
@@ -84,6 +86,7 @@ public class ProcessDraftController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = RELEASE_PUBLISH_SCOPE)
     @RequiresPermissions(codes = RELEASE_PUBLISH)
+    @TianquanDataScope(menu = "tianji.page.defs", action = "tianji:proc:edit", mode = TianquanDataScope.Mode.WRITE)
     @PostMapping(path = CREATE_PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<DraftSummaryDTO> create(@PathVariable("definitionKey") @Pattern(regexp = ProcessDraftService.DEFINITION_KEY) String definitionKey,
                                                   @Valid @RequestBody CreateProcessDraftCommand command, HttpServletRequest request) {
@@ -124,6 +127,7 @@ public class ProcessDraftController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = RELEASE_PUBLISH_SCOPE)
     @RequiresPermissions(codes = RELEASE_PUBLISH)
+    @TianquanDataScope(menu = "tianji.page.defs", action = "tianji:proc:edit", mode = TianquanDataScope.Mode.WRITE)
     @PutMapping(path = DRAFT_PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<DraftMutationResultDTO> save(@PathVariable("draftId") @Pattern(regexp = ProcessDraftService.DRAFT_ID) String draftId,
                                                        @Valid @RequestBody SaveProcessDraftCommand command, HttpServletRequest request) {
@@ -165,6 +169,7 @@ public class ProcessDraftController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = RELEASE_PUBLISH_SCOPE)
     @RequiresPermissions(codes = RELEASE_PUBLISH)
+    @TianquanDataScope(menu = "tianji.page.defs", action = "tianji:proc:edit", mode = TianquanDataScope.Mode.WRITE)
     @PostMapping(path = DISCARD_PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<DraftMutationResultDTO> discard(@PathVariable("draftId") @Pattern(regexp = ProcessDraftService.DRAFT_ID) String draftId,
                                                           @Valid @RequestBody DiscardProcessDraftCommand command, HttpServletRequest request) {

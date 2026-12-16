@@ -41,6 +41,7 @@ import top.egon.cola.platform.tianji.contract.orchestration.automation.taxonomy.
 import top.egon.cola.platform.tianji.process.server.release.draft.ProcessDraftService;
 import top.egon.cola.platform.tianji.process.server.release.taxonomy.ProcessTaxonomyService;
 import top.egon.cola.platform.tianji.process.server.security.TianjiProcessAccess;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScope;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionManifest;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionMode;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.ResourceType;
@@ -74,6 +75,7 @@ import static top.egon.cola.platform.tianji.process.server.security.TianjiProces
         entityDomainName = "天机流程与案例编排实体域",
         interfaceGroupCode = "tianji-process")
 @RequiredArgsConstructor(onConstructor_ = @Autowired)
+@TianquanDataScope(menu = "tianji.page.defs")
 public class ProcessTaxonomyController {
     public static final String GROUPS_PATH = "/api/tianji/v2/process-groups";
     public static final String GROUP_PATH = GROUPS_PATH + "/{groupCode}";
@@ -105,6 +107,7 @@ public class ProcessTaxonomyController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = RELEASE_PUBLISH_SCOPE)
     @RequiresPermissions(codes = RELEASE_PUBLISH)
+    @TianquanDataScope(menu = "tianji.page.defs", action = "tianji:proc:edit", mode = TianquanDataScope.Mode.WRITE)
     @PostMapping(path = GROUPS_PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ProcessGroupDTO> createGroup(@Valid @RequestBody CreateProcessGroupCommand command,
                                                        HttpServletRequest request) {
@@ -119,6 +122,7 @@ public class ProcessTaxonomyController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = RELEASE_PUBLISH_SCOPE)
     @RequiresPermissions(codes = RELEASE_PUBLISH)
+    @TianquanDataScope(menu = "tianji.page.defs", action = "tianji:proc:edit", mode = TianquanDataScope.Mode.WRITE)
     @PutMapping(path = GROUP_PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ProcessGroupDTO> updateGroup(
             @PathVariable("groupCode") @Pattern(regexp = ProcessTaxonomyService.GROUP_CODE) String groupCode,
@@ -135,6 +139,7 @@ public class ProcessTaxonomyController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = RELEASE_PUBLISH_SCOPE)
     @RequiresPermissions(codes = RELEASE_PUBLISH)
+    @TianquanDataScope(menu = "tianji.page.defs", action = "tianji:proc:edit", mode = TianquanDataScope.Mode.WRITE)
     @PostMapping(path = TYPES_PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ProcessTypeDTO> createType(
             @PathVariable("groupCode") @Pattern(regexp = ProcessTaxonomyService.GROUP_CODE) String groupCode,
@@ -151,6 +156,7 @@ public class ProcessTaxonomyController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = RELEASE_PUBLISH_SCOPE)
     @RequiresPermissions(codes = RELEASE_PUBLISH)
+    @TianquanDataScope(menu = "tianji.page.defs", action = "tianji:proc:edit", mode = TianquanDataScope.Mode.WRITE)
     @PutMapping(path = TYPE_PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ProcessTypeDTO> updateType(
             @PathVariable("groupCode") @Pattern(regexp = ProcessTaxonomyService.GROUP_CODE) String groupCode,
@@ -186,6 +192,7 @@ public class ProcessTaxonomyController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = RELEASE_PUBLISH_SCOPE)
     @RequiresPermissions(codes = RELEASE_PUBLISH)
+    @TianquanDataScope(menu = "tianji.page.defs", action = "tianji:proc:edit", mode = TianquanDataScope.Mode.WRITE)
     @PutMapping(path = DEFINITION_CLASSIFICATION_PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ProcessDefinitionClassificationDTO> bindClassification(
             @PathVariable("definitionKey") @Pattern(regexp = ProcessDraftService.DEFINITION_KEY) String definitionKey,

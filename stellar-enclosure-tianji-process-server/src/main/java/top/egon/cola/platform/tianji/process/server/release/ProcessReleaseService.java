@@ -18,6 +18,8 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import top.egon.cola.platform.tianji.process.server.identity.ProcessActor;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeContext;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeSqlHelper;
 import top.egon.cola.platform.tianji.process.server.decision.PinnedDecisionActivityBehaviorFactory;
 import top.egon.cola.platform.tianji.process.server.ProcessApiSchemaVerifier;
 import top.egon.cola.platform.tianji.process.server.worker.WorkerTopicRegistry;
@@ -347,9 +349,12 @@ public final class ProcessReleaseService {
     private Release publishInTransaction(ProcessActor actor, String releaseKey, String manifestHash,
                                          List<PreparedModel> models, boolean automation) {
         int inserted = jdbc.update("INSERT INTO " + table("tianji_process_release") + " "
-                        + "(tenant_id, release_key, state, manifest_sha256, publisher_type, publisher_id, publisher_issuer, created_at) "
-                        + "VALUES (?, ?, 'PREPARING', ?, ?, ?, ?, clock_timestamp()) ON CONFLICT DO NOTHING",
-                actor.tenantId(), releaseKey, manifestHash, actor.subjectType().name(), actor.subjectId(), actor.issuerFingerprint());
+                        + "(tenant_id, release_key, state, manifest_sha256, publisher_type, publisher_id, publisher_issuer, "
+                        + "org_id, dept_id, create_user_id, created_at) "
+                        + "VALUES (?, ?, 'PREPARING', ?, ?, ?, ?, ?, ?, ?, clock_timestamp()) ON CONFLICT DO NOTHING",
+                actor.tenantId(), releaseKey, manifestHash, actor.subjectType().name(), actor.subjectId(), actor.issuerFingerprint(),
+                TianquanDataScopeContext.currentOrgId(), TianquanDataScopeContext.currentDeptId(),
+                TianquanDataScopeSqlHelper.currentCreateUserId(actor.subjectId()));
         if (inserted == 0) {
             if (automation) throw conflict();
             Release existing = load(actor.tenantId(), releaseKey, true);
@@ -415,7 +420,7 @@ public final class ProcessReleaseService {
     }
 
     private Release loadLegacy(long tenantId, String releaseKey) {
-        Release release = load(tenantId, releaseKey, false);
+        Release release = load(tenantId, releaseKey, false, MAX_MODELS, true);
         if (isAutomationRelease(tenantId, release)) throw unavailable();
         return release;
     }
@@ -446,10 +451,24 @@ public final class ProcessReleaseService {
     }
 
     private Release load(long tenantId, String releaseKey, boolean lock, int maxModels) {
-        List<ReleaseRow> rows = jdbc.query("SELECT manifest_sha256, state, created_at FROM " + table("tianji_process_release")
-                        + " WHERE tenant_id=? AND release_key=?" + (lock ? " FOR UPDATE" : ""),
+        return load(tenantId, releaseKey, lock, maxModels, false);
+    }
+
+    private Release load(long tenantId, String releaseKey, boolean lock, int maxModels, boolean applyDataScope) {
+        var sql = new StringBuilder("SELECT manifest_sha256, state, created_at FROM ")
+                .append(table("tianji_process_release"))
+                .append(" WHERE tenant_id=? AND release_key=?");
+        var params = new ArrayList<Object>(List.of(tenantId, releaseKey));
+        if (applyDataScope) {
+            TianquanDataScopeSqlHelper.appendReadPredicate(
+                    sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        }
+        if (lock) {
+            sql.append(" FOR UPDATE");
+        }
+        List<ReleaseRow> rows = jdbc.query(sql.toString(),
                 (rs, row) -> new ReleaseRow(rs.getString("manifest_sha256"), rs.getString("state"),
-                        rs.getTimestamp("created_at").toInstant()), tenantId, releaseKey);
+                        rs.getTimestamp("created_at").toInstant()), params.toArray());
         if (rows.size() != 1 || !"ACTIVE".equals(rows.getFirst().state())) throw unavailable();
         List<Definition> definitions = jdbc.query("SELECT model_type, definition_key, engine_definition_id, "
                         + "engine_deployment_id, engine_version, model_sha256, input_schema::text AS input_schema FROM "

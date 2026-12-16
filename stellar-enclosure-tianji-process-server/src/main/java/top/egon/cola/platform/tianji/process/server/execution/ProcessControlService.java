@@ -10,6 +10,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -128,7 +129,7 @@ public final class ProcessControlService {
                 ValidatedProcessModel model = runningModel(actor.tenantId(), definition);
                 return snapshot(start, definition, model, nativeAccess.observe(start, definition, model), nativeAccess.now());
             }));
-        } catch (ProcessResourceNotFoundException missing) { throw missing; }
+        } catch (ProcessResourceNotFoundException | AccessDeniedException propagated) { throw propagated; }
         catch (RuntimeException failure) { throw unavailable(); }
     }
 
@@ -493,7 +494,8 @@ public final class ProcessControlService {
     }
     private static RuntimeException classify(RuntimeException failure) {
         if (failure instanceof ProcessConflictException || failure instanceof ProcessVersionConflictException
-                || failure instanceof ProcessCancellationBlockedException || failure instanceof ProcessResourceNotFoundException) return failure;
+                || failure instanceof ProcessCancellationBlockedException || failure instanceof ProcessResourceNotFoundException
+                || failure instanceof AccessDeniedException) return failure;
         Throwable cursor = failure;
         for (int index = 0; cursor != null && index < 16; index++, cursor = cursor.getCause()) {
             if (cursor instanceof DeleteStageMissing || cursor instanceof FlowableOptimisticLockingException) return new ProcessVersionConflictException();

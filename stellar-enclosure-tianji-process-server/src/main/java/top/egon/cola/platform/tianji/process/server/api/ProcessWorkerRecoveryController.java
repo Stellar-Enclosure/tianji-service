@@ -22,6 +22,7 @@ import top.egon.cola.platform.tianji.contract.orchestration.RecoverProcessWorker
 import top.egon.cola.platform.tianji.process.server.execution.ProcessWorkerRecoveryService;
 import top.egon.cola.platform.tianji.process.server.security.TianjiProcessAccess;
 import top.egon.cola.platform.tianji.process.server.security.TianjiProcessPermissions;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScope;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionManifest;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.ResourceType;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.PermissionResource;
@@ -41,6 +42,7 @@ import java.util.Objects;
         entityDomainCode = "tianji-process",
         entityDomainName = "天机流程与案例编排实体域",
         interfaceGroupCode = "tianji-process")
+@TianquanDataScope(menu = "tianji.page.workerFailures")
 public class ProcessWorkerRecoveryController {
     private final ProcessWorkerRecoveryService service;
     private final TianjiProcessAccess access;
@@ -71,6 +73,7 @@ public class ProcessWorkerRecoveryController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = {TianjiProcessPermissions.READ_SCOPE, TianjiProcessPermissions.WORKER_RECOVER_SCOPE})
     @RequiresPermissions(codes = {TianjiProcessPermissions.READ, TianjiProcessPermissions.WORKER_RECOVER})
+    @TianquanDataScope(menu = "tianji.page.workerFailures", mode = TianquanDataScope.Mode.WRITE)
     @PostMapping(path = "/{instanceId}/worker-recoveries", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<RecoverProcessWorkerResult> recover(@PathVariable("instanceId") String instanceId,
                                                               @RequestBody RecoverProcessWorkerCommand command) {

@@ -35,6 +35,7 @@ import top.egon.cola.platform.tianji.contract.orchestration.automation.activatio
 import top.egon.cola.platform.tianji.process.server.identity.ProcessActor;
 import top.egon.cola.platform.tianji.process.server.release.AutomationActivationService;
 import top.egon.cola.platform.tianji.process.server.security.TianjiProcessAccess;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScope;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionManifest;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.ResourceType;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.PermissionResource;
@@ -79,6 +80,8 @@ public class ProcessActivationController {
             labelKey = "api.automation.release.activate", allowedPrincipals = PermissionManifest.PrincipalType.USER,
             oauthScopes = {RELEASE_READ_SCOPE, RELEASE_ACTIVATE_SCOPE})
     @RequiresPermissions(codes = {RELEASE_READ, RELEASE_ACTIVATE})
+    @TianquanDataScope(menu = "tianji.page.processReleases", fallbackMenus = {"tianji.page.defs"},
+            action = "tianji:proc:publish", mode = TianquanDataScope.Mode.WRITE)
     @PostMapping(path = PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<AutomationActivationDTO> activateAutomationRelease(
             @PathVariable("definitionKey") @Pattern(regexp = DEFINITION_KEY) String definitionKey,
@@ -99,6 +102,7 @@ public class ProcessActivationController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = RELEASE_READ_SCOPE)
     @RequiresPermissions(codes = RELEASE_READ)
+    @TianquanDataScope(menu = "tianji.page.processReleases", fallbackMenus = {"tianji.page.defs"})
     @GetMapping(PATH)
     public ResponseEntity<ActivationPageDTO> listAutomationActivations(
             @PathVariable("definitionKey") @Pattern(regexp = DEFINITION_KEY) String definitionKey, HttpServletRequest request) {

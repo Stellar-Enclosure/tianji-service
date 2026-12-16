@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import top.egon.cola.platform.tianji.agent.domain.AgentLedgerException;
 import top.egon.cola.platform.tianji.contract.agent.AgentErrorCodeEnum;
 import top.egon.cola.platform.tianji.contract.agent.AgentErrorDTO;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeAccessDeniedException;
 import top.egon.cola.platform.tianquan.jianshen.starter.client.Rbac3AuthorizationClient;
 
 @RestControllerAdvice(basePackageClasses = AgentRunController.class)
@@ -44,6 +45,11 @@ public final class AgentApiErrors {
     @ExceptionHandler(AgentRequestBodyAdvice.TooLarge.class)
     ResponseEntity<AgentErrorDTO> tooLarge() {
         return error(HttpStatus.PAYLOAD_TOO_LARGE, AgentErrorCodeEnum.TIANJI_REQUEST_TOO_LARGE);
+    }
+
+    @ExceptionHandler(TianquanDataScopeAccessDeniedException.class)
+    ResponseEntity<AgentErrorDTO> dataScopeDenied() {
+        return error(HttpStatus.FORBIDDEN, AgentErrorCodeEnum.TIANJI_PERMISSION_DENIED);
     }
 
     @ExceptionHandler(Rbac3AuthorizationClient.AuthorizationUnavailableException.class)

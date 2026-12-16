@@ -171,6 +171,12 @@ stellar:
         tianshu:
           enabled: false
 
+tianquan:
+  auth:
+    data-scope:
+      app-code: tianji
+      base-url: ${tianji.tianquan.base-url:${TIANQUAN_SERVICE_BASE_URL:http://tianquan-service.ziwei-test.svc.cluster.local:18120}}
+
 management:
   tracing:
     sampling:

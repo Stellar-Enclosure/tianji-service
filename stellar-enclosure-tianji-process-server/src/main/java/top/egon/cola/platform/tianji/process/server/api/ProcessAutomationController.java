@@ -43,6 +43,7 @@ import top.egon.cola.platform.tianji.process.server.execution.ProcessExecutionSe
 import top.egon.cola.platform.tianji.process.server.identity.ProcessActor;
 import top.egon.cola.platform.tianji.process.server.release.draft.ProcessDraftService;
 import top.egon.cola.platform.tianji.process.server.security.TianjiProcessAccess;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScope;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionManifest;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionMode;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.ResourceType;
@@ -108,6 +109,8 @@ public class ProcessAutomationController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = START_SCOPE)
     @RequiresPermissions(codes = START)
+    @TianquanDataScope(menu = "tianji.page.processInstances", fallbackMenus = {"tianji.page.processCorrelations"},
+            mode = TianquanDataScope.Mode.WRITE)
     @PostMapping(path = INSTANCES_PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<AutomationInstanceDTO> startAutomationProcess(
             @Valid @RequestBody AutomationStartCommand command, HttpServletRequest request) {
@@ -123,6 +126,7 @@ public class ProcessAutomationController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = {READ_SCOPE, OBSERVE_SCOPE})
     @RequiresPermissions(mode = PermissionMode.ANY, codes = {READ, OBSERVE})
+    @TianquanDataScope(menu = "tianji.page.processInstances", fallbackMenus = {"tianji.page.processCorrelations"})
     @GetMapping(INSTANCE_PATH)
     public ResponseEntity<AutomationInstanceDTO> getAutomationInstance(
             @PathVariable("instanceId") @Pattern(regexp = INSTANCE_ID) String instanceId, HttpServletRequest request) {
@@ -140,6 +144,7 @@ public class ProcessAutomationController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = RELEASE_PUBLISH_SCOPE)
     @RequiresPermissions(codes = RELEASE_PUBLISH)
+    @TianquanDataScope(menu = "tianji.page.processReleases", fallbackMenus = {"tianji.page.defs"})
     @PostMapping(path = VALIDATE_PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<DraftValidationResultDTO> validateProcessModel(
             @Valid @RequestBody ValidateProcessDraftQuery query, HttpServletRequest request) {
@@ -155,6 +160,8 @@ public class ProcessAutomationController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = RELEASE_PUBLISH_SCOPE)
     @RequiresPermissions(codes = RELEASE_PUBLISH)
+    @TianquanDataScope(menu = "tianji.page.processReleases", fallbackMenus = {"tianji.page.defs"},
+            action = "tianji:proc:publish", mode = TianquanDataScope.Mode.WRITE)
     @PostMapping(path = RELEASES_PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<DraftPublicationVO> publishAutomationRelease(
             @Valid @RequestBody PublishProcessDraftCommand command, HttpServletRequest request) {
@@ -212,6 +219,7 @@ public class ProcessAutomationController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = RELEASE_READ_SCOPE)
     @RequiresPermissions(codes = RELEASE_READ)
+    @TianquanDataScope(menu = "tianji.page.processReleases", fallbackMenus = {"tianji.page.defs"})
     @GetMapping(RELEASE_PATH)
     public ResponseEntity<AutomationReleaseDTO> getAutomationRelease(
             @PathVariable("releaseVersion") @Pattern(regexp = "[A-Za-z0-9][A-Za-z0-9_.-]{0,127}") String releaseVersion,

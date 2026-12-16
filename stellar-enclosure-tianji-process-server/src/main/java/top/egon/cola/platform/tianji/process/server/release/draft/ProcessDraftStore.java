@@ -8,6 +8,8 @@ import org.springframework.validation.annotation.Validated;
 import top.egon.cola.platform.tianji.contract.orchestration.automation.draft.DraftSummaryDTO.StateEnum;
 import top.egon.cola.platform.tianji.process.server.identity.ProcessActor;
 import top.egon.cola.platform.tianji.process.server.release.taxonomy.ProcessTaxonomyStore;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeContext;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeSqlHelper;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -52,24 +54,31 @@ public class ProcessDraftStore {
         ProcessActor owner = draft.getOwner();
         int written = jdbc.update("""
                 INSERT INTO %s (tenant_id,draft_id,definition_key,title,owner_type,owner_issuer,owner_id,base_release_key,
-                  base_source_sha256,state,revision,content_json,content_sha256,last_command_id,created_at,updated_at)
-                VALUES (?,?,?,?,?,?,?, ?,?,'EDITING',1,?::jsonb,?,?,?,?)
+                  base_source_sha256,state,revision,content_json,content_sha256,last_command_id,org_id,dept_id,create_user_id,created_at,updated_at)
+                VALUES (?,?,?,?,?,?,?, ?,?,'EDITING',1,?::jsonb,?,?,?,?,?,?,?)
                 """.formatted(table), owner.tenantId(), draft.getDraftId(), draft.getDefinitionKey(), draft.getTitle(),
                 owner.subjectType().name(), owner.issuerFingerprint(), owner.subjectId(), draft.getBaseReleaseVersion(),
                 draft.getBaseSourceManifestSha256(), canonicalContent, draft.getContentSha256(), draft.getLastCommandId(),
+                TianquanDataScopeContext.currentOrgId(), TianquanDataScopeContext.currentDeptId(),
+                TianquanDataScopeSqlHelper.currentCreateUserId(owner.subjectId()),
                 stamp(draft.getCreatedAt()), stamp(draft.getUpdatedAt()));
         if (written != 1) throw new IllegalStateException("Draft insert did not write one row");
     }
 
     public Optional<ProcessDraftBO> get(@NotNull ProcessActor owner, @NotNull String draftId,
                                         @NotNull ReadLockEnum lock) {
-        String sql = "SELECT " + DETAIL + " FROM " + table + " WHERE " + OWNED + lock.sql;
-        return jdbc.query(sql, (row, index) -> detail(row, owner), owned(owner, draftId)).stream().findFirst();
+        var sql = new StringBuilder("SELECT ").append(DETAIL).append(" FROM ").append(table).append(" WHERE ").append(OWNED);
+        var arguments = new ArrayList<Object>(Arrays.asList(owned(owner, draftId)));
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, arguments, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        sql.append(lock.sql);
+        return jdbc.query(sql.toString(), (row, index) -> detail(row, owner), arguments.toArray()).stream().findFirst();
     }
 
     public Optional<ProcessDraftBO> summary(@NotNull ProcessActor owner, @NotNull String draftId) {
-        return jdbc.query("SELECT " + SUMMARY + " FROM " + table + " WHERE " + OWNED,
-                (row, index) -> summary(row, owner), owned(owner, draftId)).stream().findFirst();
+        var sql = new StringBuilder("SELECT ").append(SUMMARY).append(" FROM ").append(table).append(" WHERE ").append(OWNED);
+        var arguments = new ArrayList<Object>(Arrays.asList(owned(owner, draftId)));
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, arguments, TianquanDataScopeSqlHelper.SqlColumns.standard(""));
+        return jdbc.query(sql.toString(), (row, index) -> summary(row, owner), arguments.toArray()).stream().findFirst();
     }
 
     public List<ProcessDraftBO> list(@NotNull ProcessActor owner, String definitionKey, @NotNull StateEnum state,
@@ -118,6 +127,7 @@ public class ProcessDraftStore {
             arguments.add(stamp(beforeCreatedAt));
             arguments.add(beforeId);
         }
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, arguments, TianquanDataScopeSqlHelper.SqlColumns.standard("d"));
         sql.append(" ORDER BY created_at DESC,draft_id DESC LIMIT ?");
         arguments.add(limit);
         return jdbc.query(sql.toString(), (row, index) -> summary(row, owner), arguments.toArray());
@@ -125,6 +135,7 @@ public class ProcessDraftStore {
 
     public int save(@NotNull ProcessActor owner, @NotNull String draftId, long expected, @NotNull String title,
                     @NotNull String canonicalContent, @NotNull String hash, @NotNull String commandId, @NotNull Instant now) {
+        assertDraftWriteAllowed(owner, draftId);
         return jdbc.update("UPDATE " + table + " SET title=?,content_json=?::jsonb,content_sha256=?,revision=revision+1,"
                         + " last_command_id=?,updated_at=? WHERE " + OWNED + " AND state='EDITING' AND revision=?",
                 title, canonicalContent, hash, commandId, stamp(now), owner.tenantId(), owner.subjectType().name(),
@@ -133,9 +144,22 @@ public class ProcessDraftStore {
 
     public int discard(@NotNull ProcessActor owner, @NotNull String draftId, long expected, @NotNull String commandId,
                        @NotNull Instant now) {
+        assertDraftWriteAllowed(owner, draftId);
         return jdbc.update("UPDATE " + table + " SET state='DISCARDED',revision=revision+1,last_command_id=?,updated_at=? WHERE "
                         + OWNED + " AND state='EDITING' AND revision=?", commandId, stamp(now), owner.tenantId(),
                 owner.subjectType().name(), owner.issuerFingerprint(), owner.subjectId(), draftId, expected);
+    }
+
+    private void assertDraftWriteAllowed(ProcessActor owner, String draftId) {
+        if (TianquanDataScopeContext.currentQueryScope() == null && TianquanDataScopeContext.currentActionScope() == null) {
+            return;
+        }
+        jdbc.query("SELECT org_id,dept_id,create_user_id FROM " + table + " WHERE " + OWNED,
+                (row, index) -> {
+                    TianquanDataScopeContext.assertWriteAllowed(
+                            row.getLong("org_id"), row.getLong("dept_id"), null, row.getString("create_user_id"));
+                    return Boolean.TRUE;
+                }, owned(owner, draftId));
     }
 
     private ProcessDraftBO detail(ResultSet row, ProcessActor owner) throws SQLException {

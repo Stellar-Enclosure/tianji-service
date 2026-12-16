@@ -16,6 +16,7 @@ import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianji.agent.server.security.TianjiAgentAccess;
 import top.egon.cola.platform.tianji.agent.server.security.TianjiAgentPermissions;
 import top.egon.cola.platform.tianji.contract.agent.AgentEventsQuery;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScope;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionManifest;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.ResourceType;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.PermissionResource;
@@ -34,6 +35,7 @@ import java.io.IOException;
         entityDomainCode = "tianji-agent",
         entityDomainName = "天机智能体运行时实体域",
         interfaceGroupCode = "tianji-agent")
+@TianquanDataScope(menu = "tianji.page.runs")
 public class AgentRunSseController {
     private final TianjiAgentAccess access;
     private final AgentRunEventStream streams;

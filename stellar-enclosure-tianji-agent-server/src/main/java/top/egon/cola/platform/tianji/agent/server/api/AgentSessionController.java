@@ -22,6 +22,7 @@ import top.egon.cola.platform.tianji.contract.agent.AgentSessionListDTO;
 import top.egon.cola.platform.tianji.contract.agent.CreateAgentSessionCommand;
 import top.egon.cola.platform.tianji.contract.agent.DeleteAgentSessionCommand;
 import top.egon.cola.platform.tianji.contract.agent.GetAgentSessionQuery;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScope;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionManifest;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.ResourceType;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.PermissionResource;
@@ -39,6 +40,7 @@ import java.util.Objects;
         entityDomainCode = "tianji-agent",
         entityDomainName = "天机智能体运行时实体域",
         interfaceGroupCode = "tianji-agent")
+@TianquanDataScope(menu = "tianji.page.runs")
 public class AgentSessionController {
     private final AgentSessionManager sessions;
     private final TianjiAgentAccess access;
@@ -55,6 +57,7 @@ public class AgentSessionController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = {TianjiAgentPermissions.START_SCOPE, TianjiAgentPermissions.READ_SCOPE})
     @RequiresPermissions(codes = {TianjiAgentPermissions.START, TianjiAgentPermissions.READ})
+    @TianquanDataScope(menu = "tianji.page.runs", mode = TianquanDataScope.Mode.WRITE)
     @PutMapping
     public ResponseEntity<AgentSessionDTO> create(@RequestParam String sessionId) {
         var actor = access.require(TianjiAgentPermissions.SESSION_CREATE_API).actor();
@@ -93,6 +96,7 @@ public class AgentSessionController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = {TianjiAgentPermissions.READ_SCOPE, TianjiAgentPermissions.SESSION_DELETE_SCOPE})
     @RequiresPermissions(codes = {TianjiAgentPermissions.READ, TianjiAgentPermissions.SESSION_DELETE})
+    @TianquanDataScope(menu = "tianji.page.runs", mode = TianquanDataScope.Mode.WRITE)
     @DeleteMapping
     public ResponseEntity<Void> delete(@RequestParam String sessionId) {
         var actor = access.require(TianjiAgentPermissions.SESSION_DELETE_API).actor();

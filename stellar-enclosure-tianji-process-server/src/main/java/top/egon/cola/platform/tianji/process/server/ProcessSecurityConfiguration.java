@@ -111,6 +111,8 @@ import top.egon.cola.platform.tianji.process.server.security.VerifiedProcessIssu
 import top.egon.cola.platform.tianji.process.server.security.tianquan.TianjiProcessTianquanActorResolver;
 import top.egon.cola.platform.tianji.process.server.security.tianquan.TianjiProcessTianquanSessionBridgeFilter;
 import top.egon.cola.platform.tianquan.auth.starter.TianquanJwtVerifier;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeProvider;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanHttpDataScopeClient;
 import top.egon.cola.platform.tianquan.jianshen.starter.permission.PermissionPolicyRegistry;
 import top.egon.cola.platform.tianji.process.server.worker.FlowableWorkerService;
 import top.egon.cola.platform.tianji.process.server.worker.WorkerTopicProperties;
@@ -295,7 +297,6 @@ public class ProcessSecurityConfiguration {
         };
     }
 
-    @Bean
     SecurityFilterChain processSecurityFilterChain(HttpSecurity http, Environment environment,
             ObjectProvider<IdpBearerAuthenticationFilter> identityFilters,
             ObjectProvider<Rbac3BearerAuthenticationFilter> authorizationFilters,
@@ -303,6 +304,19 @@ public class ProcessSecurityConfiguration {
             ObjectProvider<TianjiProcessTianquanActorResolver> tianquanActorResolvers,
             ObjectProvider<PermissionPolicyRegistry> policyRegistries,
             ObjectProvider<TianquanJwtVerifier> tianquanJwtVerifiers) throws Exception {
+        return processSecurityFilterChain(http, environment, identityFilters, authorizationFilters, policies,
+                tianquanActorResolvers, policyRegistries, tianquanJwtVerifiers, emptyProvider());
+    }
+
+    @Bean
+    SecurityFilterChain processSecurityFilterChain(HttpSecurity http, Environment environment,
+            ObjectProvider<IdpBearerAuthenticationFilter> identityFilters,
+            ObjectProvider<Rbac3BearerAuthenticationFilter> authorizationFilters,
+            ObjectProvider<PermissionExecutionGuard> policies,
+            ObjectProvider<TianjiProcessTianquanActorResolver> tianquanActorResolvers,
+            ObjectProvider<PermissionPolicyRegistry> policyRegistries,
+            ObjectProvider<TianquanJwtVerifier> tianquanJwtVerifiers,
+            ObjectProvider<TianquanDataScopeProvider> tianquanDataScopeProviders) throws Exception {
         boolean enabled = environment.getProperty("stellar.tianji.process.api.enabled", Boolean.class, false);
         boolean permissionViewEnabled = enabled
                 && environment.getProperty("egon.cola.platform.tianquan.jianshen.enabled", Boolean.class, false);
@@ -389,7 +403,8 @@ public class ProcessSecurityConfiguration {
                         new TianjiProcessTianquanSessionBridgeFilter(
                                 tianquanActorResolver,
                                 policyRegistries.getIfAvailable(),
-                                tianquanJwtVerifier),
+                                tianquanJwtVerifier,
+                                tianquanDataScopeProviders),
                         IdpBearerAuthenticationFilter.class);
             }
             http.addFilterAfter(new VerifiedProcessIssuerFilter(), IdpBearerAuthenticationFilter.class);
@@ -398,6 +413,51 @@ public class ProcessSecurityConfiguration {
                     workerEnabled && workerRecoveryEnabled, workerEnabled, eventsEnabled), RequestContextFilter.class);
         }
         return http.build();
+    }
+
+    @Bean("tianjiProcessTianquanDataScopeClientPostProcessor")
+    @org.springframework.context.annotation.Role(org.springframework.beans.factory.config.BeanDefinition.ROLE_INFRASTRUCTURE)
+    static TianquanDataScopeClientPostProcessor tianjiProcessTianquanDataScopeClientPostProcessor(
+            ObjectProvider<TianquanJwtVerifier> jwtVerifiers) {
+        return new TianquanDataScopeClientPostProcessor(jwtVerifiers);
+    }
+
+    static final class TianquanDataScopeClientPostProcessor
+            implements org.springframework.beans.factory.config.BeanPostProcessor,
+            org.springframework.core.PriorityOrdered {
+        private final ObjectProvider<TianquanJwtVerifier> jwtVerifiers;
+
+        TianquanDataScopeClientPostProcessor(ObjectProvider<TianquanJwtVerifier> jwtVerifiers) {
+            this.jwtVerifiers = jwtVerifiers;
+        }
+
+        @Override
+        public int getOrder() {
+            return org.springframework.core.Ordered.HIGHEST_PRECEDENCE;
+        }
+
+        @Override
+        public Object postProcessAfterInitialization(Object bean, String beanName) {
+            if (bean instanceof TianquanHttpDataScopeClient delegate) {
+                return (TianquanDataScopeProvider) (rawBearerToken, appCode) -> {
+                    if (rawBearerToken == null || rawBearerToken.isBlank()) {
+                        return java.util.Optional.empty();
+                    }
+                    String token = rawBearerToken.trim();
+                    if (token.regionMatches(true, 0, "Bearer ", 0, 7)) {
+                        token = token.substring(7).trim();
+                    }
+                    boolean opaqueTianquan = token.startsWith("tq_") && token.indexOf('.') < 0;
+                    TianquanJwtVerifier verifier = jwtVerifiers.getIfAvailable();
+                    boolean tianquanJwt = verifier != null && verifier.isTianquanJwt(token);
+                    if (!opaqueTianquan && !tianquanJwt) {
+                        return java.util.Optional.empty();
+                    }
+                    return delegate.load(token, appCode);
+                };
+            }
+            return bean;
+        }
     }
 
     @Bean("tianjiProcessTianquanSessionRbac3ClientPostProcessor")

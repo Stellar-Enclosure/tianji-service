@@ -60,6 +60,12 @@ public final class ProcessApiSchemaVerifier {
     private static final String EVENT_SHA256 = "b57d04a92bfe086810addf724ca889c943b383225c211be186de086cacb960bc";
     private static final String TAXONOMY_FILE = "V16__add_process_groups_and_types.sql";
     private static final String TAXONOMY_SHA256 = "32e131f9a63f14789c099fa2f0d8928e63bcee9361e8dd834ec7a77d1baa79c8";
+    private static final String DATASCOPE_FILE = "V17__add_datascope_columns.sql";
+    private static final String DATASCOPE_SHA256 = "0c70a9ef219879c76460c155c4110090c0d514998f77929588ad41743246b043";
+    private static final Set<String> DATASCOPE_TABLES = Set.of(
+            RELEASE, "tianji_process_draft", "tianji_process_automation_release",
+            "tianji_process_instance_binding", GOVERNED_START, "tianji_case_start_provenance",
+            "tianji_process_group", "tianji_process_type", "tianji_process_definition_catalog");
     private static final String INSTANCE_BINDING = "tianji_process_instance_binding";
     private static final String EVENT_INBOX = "tianji_process_event_inbox";
     private static final String EVENT_SUBSCRIPTION = "tianji_process_event_subscription";
@@ -132,7 +138,9 @@ public final class ProcessApiSchemaVerifier {
                         """, Boolean.class))) throw invalid();
                 jdbc.queryForObject("SELECT pg_catalog.set_config('search_path', ?, true)", String.class,
                         "pg_catalog," + schema + ",pg_temp");
-                boolean eventsInstalled = verifyAutomationHistory(requireEvents, requireTaxonomy);
+                var historyState = verifyAutomationHistory(requireEvents, requireTaxonomy);
+                boolean eventsInstalled = historyState.eventsInstalled();
+                boolean dataScopeInstalled = historyState.dataScopeInstalled();
                 verify();
                 var catalogs = tableContracts(automationMigration(), AUTOMATION_TABLES, true);
                 for (var entry : catalogs.entrySet()) {
@@ -141,19 +149,19 @@ public final class ProcessApiSchemaVerifier {
                     if (eventsInstalled && INSTANCE_BINDING.equals(table)) {
                         var keys = new HashSet<>(expected.keys());
                         appendEventSourceKey(keys);
-                        verifyAutomationCatalog(table, expected, keys);
+                        verifyAutomationCatalog(table, expected, keys, dataScopeInstalled);
                     } else {
-                        verifyAutomationCatalog(table, expected, expected.keys());
+                        verifyAutomationCatalog(table, expected, expected.keys(), dataScopeInstalled);
                     }
                 }
                 if (requireEvents) {
                     for (var entry : tableContracts(eventMigration(), EVENT_TABLES, true).entrySet()) {
-                        verifyAutomationCatalog(entry.getKey(), entry.getValue(), entry.getValue().keys());
+                        verifyAutomationCatalog(entry.getKey(), entry.getValue(), entry.getValue().keys(), dataScopeInstalled);
                     }
                 }
                 if (requireTaxonomy) {
                     for (var entry : tableContracts(taxonomyMigration(), TAXONOMY_TABLES, true).entrySet()) {
-                        verifyAutomationCatalog(entry.getKey(), entry.getValue(), entry.getValue().keys());
+                        verifyAutomationCatalog(entry.getKey(), entry.getValue(), entry.getValue().keys(), dataScopeInstalled);
                     }
                 }
             });
@@ -164,8 +172,8 @@ public final class ProcessApiSchemaVerifier {
         }
     }
 
-    private void verifyAutomationCatalog(String table, CaseTable expected, Set<CaseKey> keys) {
-        verifyCaseColumns(table, expected.columns(), true);
+    private void verifyAutomationCatalog(String table, CaseTable expected, Set<CaseKey> keys, boolean dataScopeInstalled) {
+        verifyCaseColumns(table, expected.columns(), true, dataScopeInstalled && DATASCOPE_TABLES.contains(table));
         verifyCaseChecks(table, expected.checks(), false, true);
         verifyCaseKeys(table, keys, true);
         verifyCaseIndexes(table, expected.indexes(), true, true);
@@ -181,7 +189,7 @@ public final class ProcessApiSchemaVerifier {
         if (constraint.find() || !indexes.isEmpty() || keys.size() != previousSize + 1) throw invalid();
     }
 
-    private boolean verifyAutomationHistory(boolean requireEvents, boolean requireTaxonomy) {
+    private AutomationHistoryState verifyAutomationHistory(boolean requireEvents, boolean requireTaxonomy) {
         var installed = jdbc.query("SELECT installed_rank,version,type,script,success,checksum FROM ONLY \"" + schema + "\".tianji_process_schema_history "
                         + "ORDER BY installed_rank",
                 (rs, row) -> new AutomationHistoryRowVO(rs.getInt("installed_rank"), new CaseVersion(rs.getString("version"), rs.getString("type"), rs.getString("script"),
@@ -191,8 +199,10 @@ public final class ProcessApiSchemaVerifier {
                 GOVERNED_START_FILE, AUTOMATION_FILE));
         boolean eventsInstalled = installed.size() >= expected.size() + 1;
         if (eventsInstalled) expected.add(EVENT_FILE);
-        boolean taxonomyInstalled = installed.size() == expected.size() + 1;
+        boolean taxonomyInstalled = installed.size() >= expected.size() + 1;
         if (taxonomyInstalled) expected.add(TAXONOMY_FILE);
+        boolean dataScopeInstalled = installed.size() == expected.size() + 1;
+        if (dataScopeInstalled) expected.add(DATASCOPE_FILE);
         if (installed.size() != expected.size()
                 || (requireEvents || requireTaxonomy) && !eventsInstalled
                 || requireTaxonomy && !taxonomyInstalled) throw invalid();
@@ -209,6 +219,7 @@ public final class ProcessApiSchemaVerifier {
         governedStartMigration();
         if (eventsInstalled) eventMigration();
         if (taxonomyInstalled) taxonomyMigration();
+        if (dataScopeInstalled) dataScopeMigration();
         if (!Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT c.relpersistence='p' AND NOT c.relispartition AND NOT c.relrowsecurity AND NOT c.relforcerowsecurity
                     AND NOT pg_has_role(c.relowner,'MEMBER')
@@ -222,7 +233,7 @@ public final class ProcessApiSchemaVerifier {
                 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
                 WHERE n.nspname=? AND c.relname='tianji_process_schema_history' AND c.relkind='r'
                 """, Boolean.class, schema))) throw invalid();
-        return eventsInstalled;
+        return new AutomationHistoryState(eventsInstalled, dataScopeInstalled);
     }
 
     private void verifyAutomationRole(String table) {
@@ -311,18 +322,24 @@ public final class ProcessApiSchemaVerifier {
         jdbc.setQueryTimeout(5);
         verify();
         try {
+            var later = laterMigrations();
             if (!Boolean.TRUE.equals(jdbc.queryForObject("SELECT NOT pg_is_in_recovery() AND current_setting('server_encoding')='UTF8' AND current_setting('session_replication_role')='origin'", Boolean.class))
-                    || laterMigrations().size() < 6) throw invalid();
-            verifyPlatformAuditTable(PLATFORM_ACTIVATION, platformActivationMigration(), 21, false);
-            verifyPlatformAuditTable(GOVERNED_START, governedStartMigration(), 13, true);
+                    || later.size() < 6) throw invalid();
+            boolean dataScopeInstalled = later.size() >= 10;
+            verifyPlatformAuditTable(PLATFORM_ACTIVATION, platformActivationMigration(), 21, false, false);
+            verifyPlatformAuditTable(GOVERNED_START, governedStartMigration(), 13, true, dataScopeInstalled);
         } catch (DataAccessException failure) {
             throw new IllegalStateException("Governed Process START storage schema verification failed", failure);
         }
     }
 
     private void verifyPlatformAuditTable(String table, String migration, int columns, boolean requireInsert) {
+        verifyPlatformAuditTable(table, migration, columns, requireInsert, false);
+    }
+
+    private void verifyPlatformAuditTable(String table, String migration, int columns, boolean requireInsert, boolean allowDataScopeColumns) {
         var contract = tableContracts(migration, Map.of(table, columns)).get(table);
-        verifyCaseColumns(table, contract.columns());
+        verifyCaseColumns(table, contract.columns(), false, allowDataScopeColumns);
         verifyCaseChecks(table, contract.checks(), false);
         verifyCaseKeys(table, contract.keys());
         verifyCaseIndexes(table, contract.indexes());
@@ -388,8 +405,9 @@ public final class ProcessApiSchemaVerifier {
         jdbc.setQueryTimeout(5);
         verifyAgentDispatch();
         try {
+            var later = laterMigrations();
             if (!Boolean.TRUE.equals(jdbc.queryForObject("SELECT NOT pg_is_in_recovery() AND current_setting('server_encoding')='UTF8' AND current_setting('session_replication_role')='origin'", Boolean.class))
-                    || laterMigrations().size() < 2) throw invalid();
+                    || later.size() < 2) throw invalid();
             String migration = cancellationMigration();
             var audit = tableContracts(migration, Map.of(CANCEL_RECEIPT, 26)).get(CANCEL_RECEIPT);
             verifyCaseColumns(CANCEL_RECEIPT, audit.columns());
@@ -397,7 +415,7 @@ public final class ProcessApiSchemaVerifier {
             verifyCaseKeys(CANCEL_RECEIPT, audit.keys());
             verifyCaseIndexes(CANCEL_RECEIPT, audit.indexes());
             verifyCaseRole(CANCEL_RECEIPT, false, true);
-            verifyCancellationProvenanceRead();
+            verifyCancellationProvenanceRead(later.size() >= 10);
             verifyCaseRole(DISPATCH, true, false);
             verifyCaseIndexes(DISPATCH, Map.of("tianji_agent_dispatch_scope_open_idx",
                     new CaseIndex(List.of("tenant_id", "scope_type", "scope_id", "occurrence_id"), false, false,
@@ -407,10 +425,10 @@ public final class ProcessApiSchemaVerifier {
         }
     }
 
-    private void verifyCancellationProvenanceRead() {
+    private void verifyCancellationProvenanceRead(boolean dataScopeInstalled) {
         String migration = caseMigration(), table = "tianji_case_start_provenance";
         var provenance = caseContracts(migration).get(table);
-        verifyCaseColumns(table, provenance.columns());
+        verifyCaseColumns(table, provenance.columns(), false, dataScopeInstalled);
         verifyCaseChecks(table, provenance.checks(), false);
         verifyCaseKeys(table, provenance.keys());
         verifyCaseIndexes(table, provenance.indexes());
@@ -427,13 +445,15 @@ public final class ProcessApiSchemaVerifier {
         jdbc.setQueryTimeout(5);
         verify();
         try {
+            var later = laterMigrations();
             if (!Boolean.TRUE.equals(jdbc.queryForObject("SELECT NOT pg_is_in_recovery() AND current_setting('server_encoding')='UTF8' AND current_setting('session_replication_role')='origin'", Boolean.class))
-                    || !hasCaseMigration()) throw invalid();
+                    || later.isEmpty()) throw invalid();
+            boolean dataScopeInstalled = later.size() >= 10;
             String migration = caseMigration();
             var contracts = caseContracts(migration);
             for (var entry : contracts.entrySet()) {
                 String table = entry.getKey(); var contract = entry.getValue();
-                verifyCaseColumns(table, contract.columns());
+                verifyCaseColumns(table, contract.columns(), false, dataScopeInstalled && DATASCOPE_TABLES.contains(table));
                 verifyCaseChecks(table, contract.checks(), false);
                 verifyCaseKeys(table, contract.keys());
                 verifyCaseIndexes(table, contract.indexes());
@@ -458,7 +478,7 @@ public final class ProcessApiSchemaVerifier {
                 (rs, row) -> new CaseVersion(rs.getString("version"), rs.getString("type"), rs.getString("script"), rs.getBoolean("success"),
                         rs.getObject("checksum") == null ? null : rs.getInt("checksum")));
         var files = List.of(CASE_FILE, CANCEL_FILE, RECOVERY_FILE, CANDIDATE_REVIEW_FILE, PLATFORM_ACTIVATION_FILE,
-                GOVERNED_START_FILE, AUTOMATION_FILE, EVENT_FILE, TAXONOMY_FILE);
+                GOVERNED_START_FILE, AUTOMATION_FILE, EVENT_FILE, TAXONOMY_FILE, DATASCOPE_FILE);
         if (versions.size() > files.size()) throw invalid();
         for (int index = 0; index < versions.size(); index++) {
             var version = versions.get(index);
@@ -474,6 +494,7 @@ public final class ProcessApiSchemaVerifier {
                 case "14" -> automationMigration();
                 case "15" -> eventMigration();
                 case "16" -> taxonomyMigration();
+                case "17" -> dataScopeMigration();
                 default -> throw invalid();
             }
         }
@@ -491,6 +512,8 @@ public final class ProcessApiSchemaVerifier {
 
     private static String taxonomyMigration() { return exactAutomationMigration(TAXONOMY_FILE, TAXONOMY_SHA256); }
 
+    private static String dataScopeMigration() { return exactAutomationMigration(DATASCOPE_FILE, DATASCOPE_SHA256); }
+
     private static String exactAutomationMigration(String file, String sha256) {
         try (var input = ProcessApiSchemaVerifier.class.getResourceAsStream("/db/tianji-process/" + file)) {
             if (input == null) throw invalid();
@@ -504,10 +527,14 @@ public final class ProcessApiSchemaVerifier {
     }
 
     private void verifyCaseColumns(String table, Map<String, CaseColumn> expected) {
-        verifyCaseColumns(table, expected, false);
+        verifyCaseColumns(table, expected, false, false);
     }
 
     private void verifyCaseColumns(String table, Map<String, CaseColumn> expected, boolean automation) {
+        verifyCaseColumns(table, expected, automation, false);
+    }
+
+    private void verifyCaseColumns(String table, Map<String, CaseColumn> expected, boolean automation, boolean expectDataScopeColumns) {
         var actual = new HashMap<String, CaseColumn>();
         jdbc.query("""
                 SELECT a.attname,format_type(a.atttypid,a.atttypmod) AS type,a.attnotnull,a.attidentity,a.attgenerated,
@@ -525,7 +552,20 @@ public final class ProcessApiSchemaVerifier {
                     || actual.put(rs.getString("attname"), new CaseColumn(rs.getString("type"), rs.getBoolean("attnotnull"),
                     "C".equals(rs.getString("collname")), rs.getString("default_value"))) != null) throw invalid();
         }, schema, table);
+        if (expectDataScopeColumns) {
+            verifyDataScopeColumn(actual.remove("org_id"), "bigint", false, Set.of("0", "'0'::bigint"));
+            verifyDataScopeColumn(actual.remove("dept_id"), "bigint", false, Set.of("0", "'0'::bigint"));
+            verifyDataScopeColumn(actual.remove("create_user_id"), "character varying(128)", true, Set.of("''::character varying", "''::text", "''"));
+        }
         if (!expected.equals(actual)) throw invalid();
+    }
+
+    private static void verifyDataScopeColumn(CaseColumn column, String expectedType, boolean expectedCCollation, Set<String> allowedDefaults) {
+        if (column == null || !expectedType.equals(column.type()) || !column.required()
+                || column.cCollation() != expectedCCollation
+                || column.defaultValue() == null || !allowedDefaults.contains(column.defaultValue())) {
+            throw invalid();
+        }
     }
 
     private void verifyCaseChecks(String table, Map<String, String> expected, boolean modelAuthorityOnly) {
@@ -802,6 +842,7 @@ public final class ProcessApiSchemaVerifier {
     }
     private static List<String> caseFields(String value) { return Arrays.stream(value.split(",")).map(String::trim).toList(); }
     private static List<String> caseArray(java.sql.Array value) throws java.sql.SQLException { return value == null ? List.of() : List.copyOf(Arrays.asList((String[]) value.getArray())); }
+    private record AutomationHistoryState(boolean eventsInstalled, boolean dataScopeInstalled) { }
     private record AutomationHistoryRowVO(int installedRank, CaseVersion version) { }
     private record CaseVersion(String version, String type, String script, boolean success, Integer checksum) { }
     private record CaseColumn(String type, boolean required, boolean cCollation, String defaultValue) { }

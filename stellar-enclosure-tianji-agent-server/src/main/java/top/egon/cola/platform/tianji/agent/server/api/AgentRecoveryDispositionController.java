@@ -27,6 +27,7 @@ import top.egon.cola.platform.tianji.contract.agent.AgentRecoveryDispositionDTO.
 import top.egon.cola.platform.tianji.contract.agent.AgentRecoveryDispositionDTO.ToolCoverage;
 import top.egon.cola.platform.tianji.contract.agent.AgentRecoveryDispositionDTO.ToolEvidenceDTO;
 import top.egon.cola.platform.tianji.contract.agent.GetAgentRunQuery;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScope;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionManifest;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.ResourceType;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.PermissionResource;
@@ -46,6 +47,7 @@ import java.util.Objects;
         entityDomainCode = "tianji-agent",
         entityDomainName = "天机智能体运行时实体域",
         interfaceGroupCode = "tianji-agent")
+@TianquanDataScope(menu = "tianji.page.runs")
 public class AgentRecoveryDispositionController {
     private final AgentLedgerService ledger;
     private final TianjiAgentAccess access;
