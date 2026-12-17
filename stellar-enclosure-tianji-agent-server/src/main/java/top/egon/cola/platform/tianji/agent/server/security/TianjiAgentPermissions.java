@@ -64,6 +64,15 @@ import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.P
         defaults = @LocalizedText(locale = "en-US", text = "Read prepared Agent context metadata"))
 @PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.list", defaultLocale = "en-US",
         defaults = @LocalizedText(locale = "en-US", text = "List owned Agent runs"))
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.siCatalog", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "List published Tianshu SI Agents"),
+                @LocalizedText(locale = "zh-CN", text = "查询天枢已发布 Agent 目录")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.knowledgeBases", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "List accessible Yaoguang knowledge bases"),
+                @LocalizedText(locale = "zh-CN", text = "查询瑶光可检索知识库")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.siExecute", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Execute a published Tianshu SI Agent via Agent Flow"),
+                @LocalizedText(locale = "zh-CN", text = "执行天枢已发布 Agent")})
 @PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.result", defaultLocale = "en-US",
         defaults = @LocalizedText(locale = "en-US", text = "Read an Agent result"))
 @PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.events", defaultLocale = "en-US",
@@ -158,6 +167,9 @@ public final class TianjiAgentPermissions {
     public static final String RECOVERY_DISPOSITION_API = "tianji.api.agent.recovery.disposition";
     public static final String CONTEXT_SNAPSHOTS_API = "tianji.api.agent.contextSnapshots";
     public static final String LIST_API = "tianji.api.agent.list";
+    public static final String SI_CATALOG_API = "tianji.api.agent.siCatalog";
+    public static final String KNOWLEDGE_BASES_API = "tianji.api.agent.knowledgeBases";
+    public static final String SI_EXECUTE_API = "tianji.api.agent.siExecute";
     public static final String RESULT_API = "tianji.api.agent.result";
     public static final String EVENTS_API = "tianji.api.agent.events";
     public static final String CANCEL_API = "tianji.api.agent.cancel";

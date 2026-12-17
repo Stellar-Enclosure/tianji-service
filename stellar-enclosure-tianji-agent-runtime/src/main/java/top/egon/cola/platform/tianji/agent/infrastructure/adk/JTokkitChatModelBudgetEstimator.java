@@ -6,6 +6,8 @@ import com.google.adk.models.LlmResponse;
 import com.google.adk.models.springai.MessageConverter;
 import com.knuddels.jtokkit.Encodings;
 import com.knuddels.jtokkit.api.Encoding;
+import com.knuddels.jtokkit.api.EncodingRegistry;
+import com.knuddels.jtokkit.api.EncodingType;
 import com.knuddels.jtokkit.api.ModelType;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
@@ -45,9 +47,7 @@ public final class JTokkitChatModelBudgetEstimator implements AgentModelBudgetEs
         Map<String, String> versions = new HashMap<>();
         for (var profile : properties.profiles()) {
             ChatModel model = Objects.requireNonNull(models.get(profile.modelBeanName()), "configured ChatModel is unavailable");
-            ModelType type = ModelType.fromName(profile.modelName()).filter(value -> value.name().startsWith("GPT_")).orElseThrow(JTokkitChatModelBudgetEstimator::unsupported);
-            if (profile.windowTokens() > type.getMaxContextLength()) throw unsupported();
-            var encoding = registry.getEncodingForModel(type);
+            var encoding = resolveEncoding(registry, profile);
             String defaults = TextModelOptionsView.fingerprint(model.getOptions());
             if (!profile.modelName().equals(model.getOptions().getModel())) throw unsupported();
             String routeHash = AdkSemanticJsonDigest.fingerprint("TIANJI_TEXT_ROUTE_V1", List.of(ADAPTER_VERSION, model.getClass().getName(), profile.modelBeanName(), profile.modelName(), encoding.getName(), defaults));
@@ -61,6 +61,22 @@ public final class JTokkitChatModelBudgetEstimator implements AgentModelBudgetEs
             descriptions.add(descriptor);
         }
         profiles = Map.copyOf(bindings); descriptors = List.copyOf(descriptions);
+    }
+
+    private static Encoding resolveEncoding(EncodingRegistry registry, ModelBudgetProperties.Profile profile) {
+        String modelName = profile.modelName();
+        var known = ModelType.fromName(modelName).filter(value -> value.name().startsWith("GPT_"));
+        if (known.isPresent()) {
+            ModelType type = known.get();
+            if (profile.windowTokens() > type.getMaxContextLength()) throw unsupported();
+            return registry.getEncodingForModel(type);
+        }
+        String normalized = modelName == null ? "" : modelName.trim().toLowerCase(java.util.Locale.ROOT);
+        if (normalized.startsWith("gpt-5") || normalized.startsWith("gpt-6")) {
+            if (profile.windowTokens() > 1_000_000L) throw unsupported();
+            return registry.getEncoding(EncodingType.O200K_BASE);
+        }
+        throw unsupported();
     }
 
     public List<Descriptor> descriptors() { return descriptors; }

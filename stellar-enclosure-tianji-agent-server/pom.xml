@@ -35,6 +35,11 @@
         </dependency>
         <dependency>
             <groupId>top.egon</groupId>
+            <artifactId>stellar-enclosure-component-llm-client-starter</artifactId>
+            <version>0.0.1-SNAPSHOT</version>
+        </dependency>
+        <dependency>
+            <groupId>top.egon</groupId>
             <artifactId>stellar-enclosure-component-rag-starter</artifactId>
             <version>0.0.1</version>
             <optional>true</optional>
