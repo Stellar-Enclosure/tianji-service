@@ -189,6 +189,26 @@ class TianjiSiAgentFlowExecutionServiceTest {
                 tianshuClient, yaoguangClient, chatModel, factory, null, props, objectMapper);
     }
 
+    @Test
+    void integratedRuntimeConfigurationWiresWithoutCircularReference() {
+        new org.springframework.boot.test.context.runner.ApplicationContextRunner()
+                .withUserConfiguration(
+                        top.egon.cola.component.llmclient.autoconfigure.YuhengLlmClientAutoConfiguration.class,
+                        TianjiIntegratedRuntimeConfiguration.class)
+                .withPropertyValues(
+                        "egon.cola.component.llm-client.enabled=true",
+                        "egon.cola.component.llm-client.base-url=http://yuheng-model-service:8080",
+                        "egon.cola.component.llm-client.default-model=gpt-6-luna",
+                        "egon.cola.component.llm-client.allowed-models=gpt-6-luna",
+                        "stellar.tianji.agent.integrated-runtime.enabled=true")
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
+                    assertThat(ctx).hasSingleBean(TianjiSiAgentFlowExecutionService.class);
+                    assertThat(ctx).hasBean("tianjiSiAgentFlowFactory");
+                    assertThat(ctx).hasBean("yuhengSpringAiChatModel");
+                });
+    }
+
     private static void writeJson(com.sun.net.httpserver.HttpExchange exchange, int status, String json)
             throws java.io.IOException {
         byte[] bytes = json.getBytes(StandardCharsets.UTF_8);

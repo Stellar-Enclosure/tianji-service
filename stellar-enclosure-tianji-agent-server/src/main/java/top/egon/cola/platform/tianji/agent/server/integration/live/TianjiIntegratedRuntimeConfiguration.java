@@ -80,11 +80,7 @@ public class TianjiIntegratedRuntimeConfiguration {
     }
 
     @Bean("tianjiSiAgentFlowFactory")
-    AgentFlowFactory tianjiSiAgentFlowFactory(ObjectProvider<AgentFlowFactory> existingFactories) {
-        AgentFlowFactory existing = existingFactories.getIfAvailable();
-        if (existing != null) {
-            return existing;
-        }
+    AgentFlowFactory tianjiSiAgentFlowFactory() {
         return new AgentFlowFactory(new SpringAiModelAdapterFactory(), null);
     }
 
