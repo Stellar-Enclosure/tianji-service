@@ -1,0 +1,106 @@
+# Kubernetes runtime profile for tianji-process-server.
+# Environment-specific endpoints and credentials are supplied via env vars / K8s Secrets.
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+
+spring:
+  main:
+    web-application-type: servlet
+  http:
+    converters:
+      preferred-json-mapper: jackson2
+    codecs:
+      preferred-json-mapper: jackson2
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:}
+    username: ${SPRING_DATASOURCE_USERNAME:}
+    password: ${SPRING_DATASOURCE_PASSWORD:}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: ${SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE:4}
+      minimum-idle: ${SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE:0}
+  flyway:
+    enabled: false
+  sql:
+    init:
+      mode: never
+
+flowable:
+  database-schema: tianji_process
+  database-schema-update: false
+  async-executor-activate: ${STELLAR_FLOWABLE_ASYNC_ENABLED:false}
+  async-history-executor-activate: false
+  check-process-definitions: false
+  cmmn:
+    deploy-resources: false
+  dmn:
+    deploy-resources: false
+  idm:
+    enabled: false
+  eventregistry:
+    enabled: false
+
+egon:
+  cola:
+    component:
+      transactional-outbox:
+        enabled: true
+        polling:
+          enabled: false
+        cleanup:
+          enabled: false
+        storage:
+          type: JDBC
+          jdbc:
+            schema: tianji_process
+          validate-schema: true
+          mp:
+            auto-initialize-ddl: false
+
+stellar:
+  tianji:
+    process:
+      api:
+        enabled: ${STELLAR_TIANJI_PROCESS_API_ENABLED:true}
+        start-receipt-read-enabled: false
+
+tianquan:
+  auth:
+    redis:
+      enabled: ${TIANQUAN_AUTH_REDIS_ENABLED:true}
+      key-prefix: ${TIANQUAN_AUTH_REDIS_KEY_PREFIX:stellar:tq:sess}
+      username: ${TIANQUAN_AUTH_REDIS_USERNAME:}
+      password: ${TIANQUAN_AUTH_REDIS_PASSWORD:}
+
+management:
+  tracing:
+    sampling:
+      probability: ${MANAGEMENT_TRACING_SAMPLING_PROBABILITY:1.0}
+    export:
+      otlp:
+        enabled: ${MANAGEMENT_TRACING_EXPORT_OTLP_ENABLED:true}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://alloy-cluster.observability.svc.cluster.local:4318/v1/traces}
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  server:
+    port: ${MANAGEMENT_SERVER_PORT:9090}
+    ssl:
+      enabled: false
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  structured:
+    format:
+      console: ${LOGGING_STRUCTURED_FORMAT_CONSOLE:logstash}
