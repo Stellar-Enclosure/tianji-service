@@ -142,6 +142,7 @@ public class ProcessDraftController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = RELEASE_PUBLISH_SCOPE)
     @RequiresPermissions(codes = RELEASE_PUBLISH)
+    @TianquanDataScope(menu = "tianji.page.defs", fallbackMenus = {"tianji.page.dashboard"})
     @GetMapping(LIST_PATH)
     public ResponseEntity<ProcessDraftPageDTO> list(HttpServletRequest request) {
         var owner = access.require(DRAFT_LIST_API);

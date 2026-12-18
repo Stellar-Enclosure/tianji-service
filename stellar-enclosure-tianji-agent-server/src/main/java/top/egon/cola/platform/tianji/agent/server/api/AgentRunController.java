@@ -120,6 +120,7 @@ public class AgentRunController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = TianjiAgentPermissions.READ_SCOPE)
     @RequiresPermissions(codes = TianjiAgentPermissions.READ)
+    @TianquanDataScope(menu = "tianji.page.runs", fallbackMenus = {"tianji.page.dashboard"})
     @GetMapping
     public ResponseEntity<AgentRunPageDTO> list(@RequestParam(required = false) String cursor,
                                                 @RequestParam(defaultValue = "20") int limit,
@@ -146,6 +147,7 @@ public class AgentRunController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = TianjiAgentPermissions.READ_SCOPE)
     @RequiresPermissions(codes = TianjiAgentPermissions.READ)
+    @TianquanDataScope(menu = "tianji.page.runs", fallbackMenus = {"tianji.page.dashboard"})
     @GetMapping("/{runId}")
     public ResponseEntity<AgentRunDTO> get(@PathVariable String runId) {
         var actor = access.require(TianjiAgentPermissions.GET_API).actor();
@@ -159,6 +161,7 @@ public class AgentRunController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = TianjiAgentPermissions.READ_SCOPE)
     @RequiresPermissions(codes = TianjiAgentPermissions.READ)
+    @TianquanDataScope(menu = "tianji.page.runs", fallbackMenus = {"tianji.page.dashboard"})
     @GetMapping("/{runId}/result")
     public ResponseEntity<AgentExecutionResult> result(@PathVariable String runId) {
         var actor = access.require(TianjiAgentPermissions.RESULT_API).actor();

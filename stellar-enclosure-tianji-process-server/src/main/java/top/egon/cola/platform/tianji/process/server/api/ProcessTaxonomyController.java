@@ -93,6 +93,7 @@ public class ProcessTaxonomyController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = {RELEASE_PUBLISH_SCOPE, RELEASE_READ_SCOPE})
     @RequiresPermissions(mode = PermissionMode.ANY, codes = {RELEASE_PUBLISH, RELEASE_READ})
+    @TianquanDataScope(menu = "tianji.page.defs", fallbackMenus = {"tianji.page.dashboard"})
     @GetMapping(GROUPS_PATH)
     public ResponseEntity<ProcessTaxonomyTreeDTO> tree(HttpServletRequest request) {
         var actor = access.require(PROCESS_GROUP_TREE_API);

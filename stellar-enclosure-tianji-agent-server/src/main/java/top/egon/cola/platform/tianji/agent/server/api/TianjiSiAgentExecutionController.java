@@ -64,6 +64,7 @@ public class TianjiSiAgentExecutionController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = TianjiAgentPermissions.READ_SCOPE)
     @RequiresPermissions(codes = TianjiAgentPermissions.READ)
+    @TianquanDataScope(menu = "tianji.page.runs", fallbackMenus = {"tianji.page.dashboard"})
     @GetMapping("/catalog/si-agents")
     public ResponseEntity<Map<String, Object>> listSiAgents() {
         var actor = access.require(TianjiAgentPermissions.SI_CATALOG_API).actor();
@@ -80,6 +81,7 @@ public class TianjiSiAgentExecutionController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = TianjiAgentPermissions.READ_SCOPE)
     @RequiresPermissions(codes = TianjiAgentPermissions.READ)
+    @TianquanDataScope(menu = "tianji.page.runs", fallbackMenus = {"tianji.page.dashboard"})
     @GetMapping("/catalog/knowledge-bases")
     public ResponseEntity<Map<String, Object>> listKnowledgeBases() {
         var actor = access.require(TianjiAgentPermissions.KNOWLEDGE_BASES_API).actor();
