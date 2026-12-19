@@ -73,11 +73,18 @@ public class TianjiKataSandboxHttpClient {
             payload.put("files", fileEntries);
         }
 
+        byte[] requestBytes;
+        try {
+            requestBytes = objectMapper.writeValueAsBytes(payload);
+        } catch (Exception serEx) {
+            throw new IllegalStateException("Failed to serialize Kata sandbox execution payload", serEx);
+        }
         String raw = restClient.post()
                 .uri(uri)
                 .contentType(MediaType.APPLICATION_JSON)
+                .contentLength(requestBytes.length)
                 .accept(MediaType.APPLICATION_JSON)
-                .body(payload)
+                .body(requestBytes)
                 .retrieve()
                 .body(String.class);
         if (raw == null || raw.isBlank()) {

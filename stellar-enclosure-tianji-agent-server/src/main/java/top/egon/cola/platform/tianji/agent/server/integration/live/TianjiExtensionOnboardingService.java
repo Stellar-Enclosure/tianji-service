@@ -53,6 +53,11 @@ public class TianjiExtensionOnboardingService {
     private static final Pattern URL_DOMAIN_PATTERN = Pattern.compile(
             "https://([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)",
             Pattern.CASE_INSENSITIVE);
+    private static final Pattern GIT_INFO_REF_PATTERN = Pattern.compile(
+            "([0-9a-f]{40})\\s+(HEAD|refs/(?:heads|tags)/[^\\s\\u0000]+)",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern BUNDLED_REL_PATH_PATTERN = Pattern.compile(
+            "(?<![A-Za-z0-9._/-])((?:scripts|references|templates|assets)/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*\\.(?:py|sh|md|json|txt))(?![A-Za-z0-9._/-])");
     private static final Set<String> ALLOWED_SHARE_SCOPES = Set.of(
             "DEPT", "DEPT_AND_SUB", "ORG", "ORG_AND_SUB", "REGION", "TENANT");
 
@@ -208,17 +213,7 @@ public class TianjiExtensionOnboardingService {
             validateExternalHttpsUri(rawBase.toString(), false);
         }
 
-        String ref = coords.ref();
-        if (ref == null || ref.isBlank()) {
-            JsonNode repoMeta = getJson(URI.create(apiBase + "/repos/" + coords.owner() + "/" + coords.repo()));
-            ref = textOrDefault(repoMeta.path("default_branch"), "main");
-        }
-        JsonNode commitNode = getJson(URI.create(apiBase + "/repos/" + coords.owner() + "/" + coords.repo() + "/commits/" + ref));
-        String commitSha = textOrNull(commitNode.path("sha"));
-        if (commitSha == null || !commitSha.toLowerCase(Locale.ROOT).matches("^[0-9a-f]{40}$")) {
-            throw new IllegalArgumentException("Failed to pin immutable 40-hex GitHub commit SHA for ref: " + ref);
-        }
-        commitSha = commitSha.toLowerCase(Locale.ROOT);
+        String commitSha = resolveGithubCommitSha(apiBase, coords);
 
         String skillMdRepoPath = coords.subpath().isEmpty() ? "SKILL.md" : (coords.subpath() + "/SKILL.md");
         String skillMarkdown = getRawText(
@@ -294,6 +289,46 @@ public class TianjiExtensionOnboardingService {
             }
         } catch (Exception treeEx) {
             log.debug("Optional GitHub tree scan skipped for {}/{}: {}", coords.owner(), coords.repo(), treeEx.getMessage());
+        }
+
+        if (bundledFiles.isEmpty()) {
+            String prefix = coords.subpath().isEmpty() ? "" : (coords.subpath() + "/");
+            Set<String> candidateRels = extractReferencedSkillFiles(skillMarkdown);
+            for (String rel : candidateRels) {
+                if (bundledFiles.size() >= MAX_BUNDLED_FILES) {
+                    break;
+                }
+                String fullPath = prefix + rel;
+                try {
+                    String fileText = getRawText(
+                            URI.create(rawBase + "/" + coords.owner() + "/" + coords.repo() + "/" + commitSha + "/" + fullPath),
+                            MAX_SINGLE_SKILL_FILE_BYTES);
+                    byte[] fBytes = fileText.getBytes(StandardCharsets.UTF_8);
+                    if (fBytes.length == 0 || (totalBytes + fBytes.length) > MAX_TOTAL_SKILL_BYTES) {
+                        continue;
+                    }
+                    assertNoLeakedSecrets(fileText, rel);
+                    if (SUSPICIOUS_SHELL_PATTERN.matcher(fileText).find()) {
+                        hasSuspiciousShell = true;
+                    }
+                    if (rel.startsWith("scripts/") || rel.endsWith(".py") || rel.endsWith(".sh")) {
+                        hasExecutableScripts = true;
+                    }
+                    totalBytes += fBytes.length;
+                    Map<String, Object> fNode = new LinkedHashMap<>();
+                    fNode.put("path", rel);
+                    fNode.put("sizeBytes", fBytes.length);
+                    fNode.put("sha256", sha256Hex(fBytes));
+                    fNode.put("content", fileText);
+                    bundledFiles.add(fNode);
+                } catch (IllegalArgumentException secretOrFetchEx) {
+                    if (secretOrFetchEx.getMessage() != null
+                            && secretOrFetchEx.getMessage().contains("credential/secret pattern")) {
+                        throw secretOrFetchEx;
+                    }
+                    log.debug("Referenced Skill file not present at raw GitHub path {}: {}", fullPath, secretOrFetchEx.getMessage());
+                }
+            }
         }
 
         Set<String> egressDomains = extractExternalDomains(skillMarkdown);
@@ -650,6 +685,99 @@ public class TianjiExtensionOnboardingService {
         } catch (Exception ex) {
             throw new IllegalArgumentException("Malformed JSON-RPC response from remote MCP endpoint", ex);
         }
+    }
+
+    private String resolveGithubCommitSha(URI apiBase, GithubCoordinatesVO coords) {
+        String ref = coords.ref();
+        if (ref != null && ref.trim().matches("(?i)^[0-9a-f]{40}$")) {
+            return ref.trim().toLowerCase(Locale.ROOT);
+        }
+        try {
+            String targetRef = ref;
+            if (targetRef == null || targetRef.isBlank()) {
+                JsonNode repoMeta = getJson(URI.create(apiBase + "/repos/" + coords.owner() + "/" + coords.repo()));
+                targetRef = textOrDefault(repoMeta.path("default_branch"), "main");
+            }
+            JsonNode commitNode = getJson(URI.create(
+                    apiBase + "/repos/" + coords.owner() + "/" + coords.repo() + "/commits/" + targetRef));
+            String sha = textOrNull(commitNode.path("sha"));
+            if (sha != null && sha.toLowerCase(Locale.ROOT).matches("^[0-9a-f]{40}$")) {
+                return sha.toLowerCase(Locale.ROOT);
+            }
+        } catch (IllegalArgumentException apiEx) {
+            String msg = apiEx.getMessage() == null ? "" : apiEx.getMessage();
+            boolean rateLimited = msg.contains("HTTP 403") || msg.contains("HTTP 429");
+            if (!rateLimited) {
+                throw apiEx;
+            }
+            log.info("GitHub REST API rate-limited ({}); falling back to Git smart HTTP info/refs for {}/{}",
+                    msg, coords.owner(), coords.repo());
+            return resolveCommitShaViaGitInfoRefs(apiBase, coords);
+        }
+        throw new IllegalArgumentException("Failed to pin immutable 40-hex GitHub commit SHA for ref: " + ref);
+    }
+
+    String resolveCommitShaViaGitInfoRefs(URI apiBase, GithubCoordinatesVO coords) {
+        String gitBase = "api.github.com".equalsIgnoreCase(apiBase.getHost())
+                ? "https://github.com"
+                : normalizeBaseUrl(apiBase.toString());
+        URI infoRefsUri = URI.create(gitBase + "/" + coords.owner() + "/" + coords.repo()
+                + ".git/info/refs?service=git-upload-pack");
+        if (!properties.isAllowPrivateNetworkInspectionForTests()) {
+            validateExternalHttpsUri(infoRefsUri.toString(), false);
+        }
+        String raw = getRawText(infoRefsUri, 2 * 1024 * 1024);
+        String headSha = null;
+        Map<String, String> refShas = new LinkedHashMap<>();
+        Matcher matcher = GIT_INFO_REF_PATTERN.matcher(raw);
+        while (matcher.find()) {
+            String sha = matcher.group(1).toLowerCase(Locale.ROOT);
+            String refName = matcher.group(2);
+            if ("HEAD".equals(refName)) {
+                headSha = sha;
+            } else {
+                refShas.put(refName, sha);
+            }
+        }
+        String requested = coords.ref() == null ? "" : coords.ref().trim();
+        if (requested.isEmpty()) {
+            if (headSha != null) {
+                return headSha;
+            }
+            String mainSha = refShas.getOrDefault("refs/heads/main", refShas.get("refs/heads/master"));
+            if (mainSha != null) {
+                return mainSha;
+            }
+        } else {
+            String matched = refShas.get("refs/heads/" + requested);
+            if (matched == null) {
+                matched = refShas.get("refs/tags/" + requested);
+            }
+            if (matched == null && ("HEAD".equalsIgnoreCase(requested)
+                    || (raw.contains("symref=HEAD:refs/heads/" + requested) && headSha != null))) {
+                matched = headSha;
+            }
+            if (matched != null) {
+                return matched;
+            }
+        }
+        throw new IllegalArgumentException("Failed to pin immutable 40-hex GitHub commit SHA via git info/refs for ref: "
+                + (requested.isEmpty() ? "HEAD" : requested));
+    }
+
+    static Set<String> extractReferencedSkillFiles(String skillMarkdown) {
+        Set<String> out = new LinkedHashSet<>();
+        if (skillMarkdown == null || skillMarkdown.isBlank()) {
+            return out;
+        }
+        Matcher m = BUNDLED_REL_PATH_PATTERN.matcher(skillMarkdown);
+        while (m.find() && out.size() < MAX_BUNDLED_FILES) {
+            String rel = m.group(1);
+            if (!rel.contains("..") && !rel.startsWith("/") && !rel.contains("/.")) {
+                out.add(rel);
+            }
+        }
+        return out;
     }
 
     private JsonNode getJson(URI uri) {

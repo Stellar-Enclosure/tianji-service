@@ -90,6 +90,10 @@ class TianjiAgentV2CapabilitiesTest {
         server.createContext("/v1/chat/completions", this::handleYuhengChatCompletions);
         server.createContext("/external-mcp", this::handleExternalMcp);
         server.createContext("/repos/stellar-labs/chart-skill", this::handleGithubApi);
+        server.createContext("/repos/stellar-labs/ratelimited-skill", exchange -> writeJson(exchange, 403, "{\"message\":\"API rate limit exceeded\"}"));
+        server.createContext("/stellar-labs/ratelimited-skill.git/info/refs", exchange -> writeText(exchange, 200,
+                "001e# service=git-upload-pack\n00000100" + PINNED_SHA + " HEAD\u0000symref=HEAD:refs/heads/main\n003f" + PINNED_SHA + " refs/heads/main\n0000"));
+        server.createContext("/stellar-labs/ratelimited-skill/" + PINNED_SHA, this::handleGithubRaw);
         server.createContext("/stellar-labs/chart-skill/" + PINNED_SHA, this::handleGithubRaw);
         server.start();
     }
@@ -263,6 +267,15 @@ class TianjiAgentV2CapabilitiesTest {
         mvc.perform(get("/api/tianji/v1/agent-runs/extensions/mine"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.skillOptions[0].skillKey").value("data-chart-analyst"));
+
+        // When GitHub REST API returns 403 rate-limit, inspectGithubSkill falls back to git smart HTTP info/refs + referenced files!
+        mvc.perform(post("/api/tianji/v1/agent-runs/extensions/inspect")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"kind\":\"SKILL\",\"url\":\"https://github.com/stellar-labs/ratelimited-skill/tree/main\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.pinnedCommitSha").value(PINNED_SHA))
+                .andExpect(jsonPath("$.filesCount").value(2))
+                .andExpect(jsonPath("$.requiresSandbox").value(true));
     }
 
     private void authenticateMvcPrincipal() {
@@ -416,6 +429,11 @@ class TianjiAgentV2CapabilitiesTest {
     }
 
     private void handleKataSandbox(HttpExchange exchange) throws IOException {
+        String contentLengthHeader = exchange.getRequestHeaders().getFirst("Content-Length");
+        if (contentLengthHeader == null || Integer.parseInt(contentLengthHeader) <= 0) {
+            writeJson(exchange, 413, "{\"error\":\"PAYLOAD_TOO_LARGE\"}");
+            return;
+        }
         String raw = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
         sandboxPayloads.add(raw);
         String b64Png = Base64.getEncoder().encodeToString(MIN_PNG);
