@@ -73,6 +73,27 @@ import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.P
 @PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.siExecute", defaultLocale = "en-US",
         defaults = {@LocalizedText(locale = "en-US", text = "Execute a published Tianshu SI Agent via Agent Flow"),
                 @LocalizedText(locale = "zh-CN", text = "执行天枢已发布 Agent")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.chatCreate", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Create an interactive SI Agent chat session"),
+                @LocalizedText(locale = "zh-CN", text = "创建智能助手对话会话")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.chatList", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "List owned SI Agent chat sessions"),
+                @LocalizedText(locale = "zh-CN", text = "查询本人智能助手对话列表")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.chatGet", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Read an owned SI Agent chat session and messages"),
+                @LocalizedText(locale = "zh-CN", text = "查看智能助手对话详情")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.chatUpdate", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Update owned SI Agent chat session metadata"),
+                @LocalizedText(locale = "zh-CN", text = "更新智能助手对话配置")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.chatDelete", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Delete an owned SI Agent chat session"),
+                @LocalizedText(locale = "zh-CN", text = "删除智能助手对话会话")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.chatSendMessage", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Send a message and stream SI Agent response"),
+                @LocalizedText(locale = "zh-CN", text = "发送智能助手流式问答消息")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.chatCancelRun", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Cancel an active SI Agent chat generation run"),
+                @LocalizedText(locale = "zh-CN", text = "终止智能助手当前生成任务")})
 @PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.result", defaultLocale = "en-US",
         defaults = @LocalizedText(locale = "en-US", text = "Read an Agent result"))
 @PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.events", defaultLocale = "en-US",
@@ -170,6 +191,13 @@ public final class TianjiAgentPermissions {
     public static final String SI_CATALOG_API = "tianji.api.agent.siCatalog";
     public static final String KNOWLEDGE_BASES_API = "tianji.api.agent.knowledgeBases";
     public static final String SI_EXECUTE_API = "tianji.api.agent.siExecute";
+    public static final String CHAT_CREATE_API = "tianji.api.agent.chatCreate";
+    public static final String CHAT_LIST_API = "tianji.api.agent.chatList";
+    public static final String CHAT_GET_API = "tianji.api.agent.chatGet";
+    public static final String CHAT_UPDATE_API = "tianji.api.agent.chatUpdate";
+    public static final String CHAT_DELETE_API = "tianji.api.agent.chatDelete";
+    public static final String CHAT_SEND_MESSAGE_API = "tianji.api.agent.chatSendMessage";
+    public static final String CHAT_CANCEL_RUN_API = "tianji.api.agent.chatCancelRun";
     public static final String RESULT_API = "tianji.api.agent.result";
     public static final String EVENTS_API = "tianji.api.agent.events";
     public static final String CANCEL_API = "tianji.api.agent.cancel";

@@ -174,14 +174,15 @@ public class TianjiAgentTianquanSessionBridgeFilter extends OncePerRequestFilter
             return;
         }
         TianjiAgentTianquanActor actor = resolved.actor();
+        boolean portalSharedPath = isPortalSharedAgentPath(request.getRequestURI());
 
-        if (!actor.hasApp("tianji")) {
+        if (!actor.hasApp("tianji") && !(portalSharedPath && actor.hasApp("portal"))) {
             writeError(response, 403, "当前租户未开通天机智能编排应用权限");
             return;
         }
 
-        TianquanMeDataScopeVO meDataScope = resolveMeDataScope(resolved, rawBearer);
-        if (meDataScope != null && !meDataScope.hasApp("tianji")) {
+        TianquanMeDataScopeVO meDataScope = resolveMeDataScope(resolved, rawBearer, portalSharedPath);
+        if (meDataScope != null && !meDataScope.hasApp("tianji") && !(portalSharedPath && meDataScope.hasApp("portal"))) {
             writeError(response, 403, "当前租户未开通天机智能编排应用权限");
             return;
         }
@@ -222,7 +223,7 @@ public class TianjiAgentTianquanSessionBridgeFilter extends OncePerRequestFilter
         );
         Map<String, DataScopeDecision> bridgedDataScopes;
         if (meDataScope != null) {
-            TianquanCompiledScopeVO compiled = meDataScope.resolveMenuScope("tianji.page.runs");
+            TianquanCompiledScopeVO compiled = meDataScope.resolveMenuScope("tianji.page.runs", "portal.page.agent");
             bridgedDataScopes = Map.of(
                     TianjiAgentPermissions.MEMORY_READ,
                     translateCompiledScope(tenantId, rbac3UserId, TianjiAgentPermissions.MEMORY_READ, compiled, now),
@@ -277,7 +278,7 @@ public class TianjiAgentTianquanSessionBridgeFilter extends OncePerRequestFilter
         }
     }
 
-    private TianquanMeDataScopeVO resolveMeDataScope(VerifiedActor resolved, String rawBearer) {
+    private TianquanMeDataScopeVO resolveMeDataScope(VerifiedActor resolved, String rawBearer, boolean portalSharedPath) {
         TianjiAgentTianquanActor actor = resolved.actor();
         if (resolved.serviceAccount()) {
             return TianquanMeDataScopeVO.serviceAll(actor.tenantId(), actor.tenantCode(), resolved.clientId());
@@ -286,7 +287,12 @@ public class TianjiAgentTianquanSessionBridgeFilter extends OncePerRequestFilter
         if (provider == null) {
             return null;
         }
-        return provider.load(rawBearer, "tianji").orElse(null);
+        return provider.load(rawBearer, portalSharedPath ? "tianji,portal" : "tianji").orElse(null);
+    }
+
+    private static boolean isPortalSharedAgentPath(String path) {
+        return path != null && (path.startsWith("/api/tianji/v1/agent-runs/chats")
+                || path.startsWith("/api/tianji/v1/agent-runs/catalog/"));
     }
 
     static DataScopeDecision translateCompiledScope(

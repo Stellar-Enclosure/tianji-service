@@ -1,0 +1,205 @@
+package top.egon.cola.platform.tianji.agent.server.api;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiSiAgentChatRepository.ChatSessionDetailVO;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiSiAgentChatRepository.ChatSessionSummaryVO;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiSiAgentChatService;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiSiAgentChatService.CreateChatCommand;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiSiAgentChatService.SendChatMessageCommand;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiSiAgentChatService.UpdateChatCommand;
+import top.egon.cola.platform.tianji.agent.server.security.TianjiAgentAccess;
+import top.egon.cola.platform.tianji.agent.server.security.TianjiAgentPermissions;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScope;
+import top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionManifest;
+import top.egon.cola.platform.tianquan.jianshen.contract.permission.ResourceType;
+import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.PermissionResource;
+import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.RequiresPermissions;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+
+/**
+ * Interactive multi-turn SI Agent chat session REST & SSE endpoints mounted under
+ * {@code /api/tianji/v1/agent-runs/chats} so existing Gateway HTTPRoute rules route
+ * Portal {@code /tianji/api/tianji/v1/agent-runs/chats/**} directly to {@code tianji-agent-api}.
+ */
+@Slf4j
+@RestController("tianjiSiAgentChatController")
+@RequestMapping(path = "/api/tianji/v1/agent-runs/chats", produces = MediaType.APPLICATION_JSON_VALUE)
+@ConditionalOnProperty(prefix = "stellar.tianji.agent.integrated-runtime", name = "enabled", havingValue = "true")
+@Validated
+@RequiredArgsConstructor(onConstructor_ = @Autowired)
+@Tag(name = "tianji-agent")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianji-agent",
+        entityDomainName = "天机智能体运行时实体域",
+        interfaceGroupCode = "tianji-agent")
+@TianquanDataScope(menu = "portal.page.agent", fallbackMenus = {"tianji.page.runs", "tianji.page.dashboard"})
+public class TianjiSiAgentChatController {
+
+    private final TianjiSiAgentChatService chatService;
+    private final TianjiAgentAccess access;
+
+    @Operation(operationId = "tianji.agent.chat.create", summary = "Create an interactive SI Agent chat session")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @PermissionResource(key = TianjiAgentPermissions.CHAT_CREATE_API, type = ResourceType.API,
+            labelPage = "tianji.permissions", labelKey = "api.agent.chatCreate",
+            allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
+            oauthScopes = TianjiAgentPermissions.START_SCOPE)
+    @RequiresPermissions(codes = TianjiAgentPermissions.START)
+    @TianquanDataScope(menu = "portal.page.agent", fallbackMenus = {"tianji.page.runs", "tianji.page.dashboard"}, mode = TianquanDataScope.Mode.WRITE)
+    @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<ChatSessionDetailVO> createChat(
+            @Valid @RequestBody(required = false) CreateChatCommand command) {
+        var actor = access.require(TianjiAgentPermissions.CHAT_CREATE_API).actor();
+        ChatSessionDetailVO created = chatService.createChat(actor, command);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .cacheControl(CacheControl.noStore())
+                .body(created);
+    }
+
+    @Operation(operationId = "tianji.agent.chat.list", summary = "List owned SI Agent chat sessions")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @PermissionResource(key = TianjiAgentPermissions.CHAT_LIST_API, type = ResourceType.API,
+            labelPage = "tianji.permissions", labelKey = "api.agent.chatList",
+            allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
+            oauthScopes = TianjiAgentPermissions.READ_SCOPE)
+    @RequiresPermissions(codes = TianjiAgentPermissions.READ)
+    @GetMapping
+    public ResponseEntity<Map<String, Object>> listChats(
+            @RequestParam(name = "limit", defaultValue = "30") @Min(1) @Max(100) int limit) {
+        var actor = access.require(TianjiAgentPermissions.CHAT_LIST_API).actor();
+        List<ChatSessionSummaryVO> items = chatService.listChats(actor, limit);
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(Map.of("items", items, "total", items.size()));
+    }
+
+    @Operation(operationId = "tianji.agent.chat.get", summary = "Read an owned SI Agent chat session and messages")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @PermissionResource(key = TianjiAgentPermissions.CHAT_GET_API, type = ResourceType.API,
+            labelPage = "tianji.permissions", labelKey = "api.agent.chatGet",
+            allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
+            oauthScopes = TianjiAgentPermissions.READ_SCOPE)
+    @RequiresPermissions(codes = TianjiAgentPermissions.READ)
+    @GetMapping("/{chatId}")
+    public ResponseEntity<ChatSessionDetailVO> getChat(
+            @PathVariable("chatId") @NotBlank @Size(max = 128) String chatId) {
+        var actor = access.require(TianjiAgentPermissions.CHAT_GET_API).actor();
+        ChatSessionDetailVO detail = chatService.getChat(actor, chatId);
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(detail);
+    }
+
+    @Operation(operationId = "tianji.agent.chat.update", summary = "Update owned SI Agent chat session metadata")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @PermissionResource(key = TianjiAgentPermissions.CHAT_UPDATE_API, type = ResourceType.API,
+            labelPage = "tianji.permissions", labelKey = "api.agent.chatUpdate",
+            allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
+            oauthScopes = TianjiAgentPermissions.START_SCOPE)
+    @RequiresPermissions(codes = TianjiAgentPermissions.START)
+    @TianquanDataScope(menu = "portal.page.agent", fallbackMenus = {"tianji.page.runs", "tianji.page.dashboard"}, mode = TianquanDataScope.Mode.WRITE)
+    @PatchMapping(path = "/{chatId}", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<ChatSessionDetailVO> updateChat(
+            @PathVariable("chatId") @NotBlank @Size(max = 128) String chatId,
+            @Valid @RequestBody UpdateChatCommand command) {
+        var actor = access.require(TianjiAgentPermissions.CHAT_UPDATE_API).actor();
+        ChatSessionDetailVO updated = chatService.updateChat(actor, chatId, command);
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(updated);
+    }
+
+    @Operation(operationId = "tianji.agent.chat.delete", summary = "Delete an owned SI Agent chat session")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @PermissionResource(key = TianjiAgentPermissions.CHAT_DELETE_API, type = ResourceType.API,
+            labelPage = "tianji.permissions", labelKey = "api.agent.chatDelete",
+            allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
+            oauthScopes = TianjiAgentPermissions.SESSION_DELETE_SCOPE)
+    @RequiresPermissions(codes = TianjiAgentPermissions.SESSION_DELETE)
+    @TianquanDataScope(menu = "portal.page.agent", fallbackMenus = {"tianji.page.runs", "tianji.page.dashboard"}, mode = TianquanDataScope.Mode.WRITE)
+    @DeleteMapping("/{chatId}")
+    public ResponseEntity<Void> deleteChat(
+            @PathVariable("chatId") @NotBlank @Size(max = 128) String chatId) {
+        var actor = access.require(TianjiAgentPermissions.CHAT_DELETE_API).actor();
+        chatService.deleteChat(actor, chatId);
+        return ResponseEntity.noContent()
+                .cacheControl(CacheControl.noStore())
+                .build();
+    }
+
+    @Operation(operationId = "tianji.agent.chat.sendMessage", summary = "Send a message and stream SI Agent SSE events")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @PermissionResource(key = TianjiAgentPermissions.CHAT_SEND_MESSAGE_API, type = ResourceType.API,
+            labelPage = "tianji.permissions", labelKey = "api.agent.chatSendMessage",
+            allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
+            oauthScopes = TianjiAgentPermissions.START_SCOPE)
+    @RequiresPermissions(codes = TianjiAgentPermissions.START)
+    @TianquanDataScope(menu = "portal.page.agent", fallbackMenus = {"tianji.page.runs", "tianji.page.dashboard"}, mode = TianquanDataScope.Mode.WRITE)
+    @PostMapping(path = "/{chatId}/messages:stream",
+            consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public void streamMessage(
+            @PathVariable("chatId") @NotBlank @Size(max = 128) String chatId,
+            @Valid @RequestBody SendChatMessageCommand command,
+            HttpServletResponse response) throws IOException {
+        var actor = access.require(TianjiAgentPermissions.CHAT_SEND_MESSAGE_API).actor();
+        response.setStatus(HttpServletResponse.SC_OK);
+        response.setContentType(MediaType.TEXT_EVENT_STREAM_VALUE);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setHeader("Cache-Control", "no-store");
+        response.setHeader("X-Accel-Buffering", "no");
+        chatService.streamMessage(actor, chatId, command, response.getOutputStream());
+    }
+
+    @Operation(operationId = "tianji.agent.chat.cancelRun", summary = "Cancel an active SI Agent chat generation run")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @PermissionResource(key = TianjiAgentPermissions.CHAT_CANCEL_RUN_API, type = ResourceType.API,
+            labelPage = "tianji.permissions", labelKey = "api.agent.chatCancelRun",
+            allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
+            oauthScopes = TianjiAgentPermissions.CANCEL_SCOPE)
+    @RequiresPermissions(codes = TianjiAgentPermissions.CANCEL)
+    @TianquanDataScope(menu = "portal.page.agent", fallbackMenus = {"tianji.page.runs", "tianji.page.dashboard"}, mode = TianquanDataScope.Mode.WRITE)
+    @PostMapping("/{chatId}/runs/{runId}:cancel")
+    public ResponseEntity<Map<String, Object>> cancelRun(
+            @PathVariable("chatId") @NotBlank @Size(max = 128) String chatId,
+            @PathVariable("runId") @NotBlank @Size(max = 128) String runId) {
+        var actor = access.require(TianjiAgentPermissions.CHAT_CANCEL_RUN_API).actor();
+        Map<String, Object> result = chatService.cancelRun(actor, chatId, runId);
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(result);
+    }
+}

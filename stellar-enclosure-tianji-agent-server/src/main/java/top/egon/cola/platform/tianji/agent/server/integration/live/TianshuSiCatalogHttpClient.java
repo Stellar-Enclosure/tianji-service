@@ -12,10 +12,13 @@ import top.egon.cola.platform.tianquan.auth.starter.TianquanClientCredentialsCli
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Authenticated HTTP client reading published Tianshu Super-Intelligence (SI) assets
@@ -44,10 +47,7 @@ public class TianshuSiCatalogHttpClient {
     }
 
     public List<SiAgentSummaryVO> listPublishedAgents(long tenantId) {
-        List<JsonNode> rawItems = queryResources(tenantId, "AGENT", "PUBLISHED", properties.getTianshuEnvCode());
-        if (rawItems.isEmpty() && properties.getTianshuEnvCode() != null && !properties.getTianshuEnvCode().isBlank()) {
-            rawItems = queryResources(tenantId, "AGENT", "PUBLISHED", null);
-        }
+        List<JsonNode> rawItems = queryResourcesWithFallback(tenantId, "AGENT");
         List<SiAgentSummaryVO> result = new ArrayList<>();
         for (JsonNode item : rawItems) {
             long resourceId = item.path("id").asLong(0L);
@@ -76,10 +76,12 @@ public class TianshuSiCatalogHttpClient {
             List<String> promptKeys = readStringList(spec.path("promptKeys"));
             List<String> skillKeys = readStringList(spec.path("skillKeys"));
             List<String> mcpServerKeys = readStringList(spec.path("mcpServerKeys"));
+            List<String> subAgentKeys = readSubAgentKeys(spec);
             List<String> capabilities = readStringList(spec.path("capabilities"));
             boolean ragEnabled = capabilities.stream().anyMatch(c ->
                     "RAG".equalsIgnoreCase(c) || "KNOWLEDGE_SEARCH".equalsIgnoreCase(c) || "YAOGUANG_RAG".equalsIgnoreCase(c))
-                    || mcpServerKeys.stream().anyMatch(k -> k.toLowerCase().contains("yaoguang") || k.toLowerCase().contains("rag"));
+                    || mcpServerKeys.stream().anyMatch(k -> k.toLowerCase(Locale.ROOT).contains("yaoguang")
+                    || k.toLowerCase(Locale.ROOT).contains("rag"));
             result.add(new SiAgentSummaryVO(
                     resourceId,
                     resourceKey,
@@ -93,6 +95,7 @@ public class TianshuSiCatalogHttpClient {
                     promptKeys,
                     skillKeys,
                     mcpServerKeys,
+                    subAgentKeys,
                     capabilities,
                     ragEnabled,
                     readMap(spec.path("inputSchema")),
@@ -132,12 +135,22 @@ public class TianshuSiCatalogHttpClient {
         List<String> promptKeys = spec.has("promptKeys") ? readStringList(spec.path("promptKeys")) : matched.promptKeys();
         List<String> skillKeys = spec.has("skillKeys") ? readStringList(spec.path("skillKeys")) : matched.skillKeys();
         List<String> mcpServerKeys = spec.has("mcpServerKeys") ? readStringList(spec.path("mcpServerKeys")) : matched.mcpServerKeys();
+        List<String> subAgentKeys = (spec.has("subAgentKeys") || spec.has("delegateAgentKeys"))
+                ? readSubAgentKeys(spec)
+                : matched.subAgentKeys();
+        List<String> capabilities = spec.has("capabilities") ? readStringList(spec.path("capabilities")) : matched.capabilities();
+        boolean ragEnabled = capabilities.stream().anyMatch(c ->
+                "RAG".equalsIgnoreCase(c) || "KNOWLEDGE_SEARCH".equalsIgnoreCase(c) || "YAOGUANG_RAG".equalsIgnoreCase(c))
+                || mcpServerKeys.stream().anyMatch(k -> k.toLowerCase(Locale.ROOT).contains("yaoguang")
+                || k.toLowerCase(Locale.ROOT).contains("rag"))
+                || matched.ragEnabled();
 
         Integer maxTokens = spec.path("runtime").path("maxTokens").isInt()
                 ? spec.path("runtime").path("maxTokens").asInt() : 1024;
         Double temperature = spec.path("runtime").path("temperature").isNumber()
                 ? spec.path("runtime").path("temperature").asDouble() : 0.2d;
 
+        // PROMPT and SKILL are distinct SI asset types and stay in separate instruction blocks.
         List<ResolvedSnippetVO> prompts = resolveSnippets(tenantId, "PROMPT", promptKeys);
         List<ResolvedSnippetVO> skills = resolveSnippets(tenantId, "SKILL", skillKeys);
 
@@ -150,7 +163,7 @@ public class TianshuSiCatalogHttpClient {
                 if (!composed.isEmpty()) {
                     composed.append("\n\n");
                 }
-                composed.append("## Prompt [").append(prompt.key()).append(" v").append(prompt.version()).append("]\n")
+                composed.append("## System Prompt [").append(prompt.key()).append(" v").append(prompt.version()).append("]\n")
                         .append(prompt.content().trim());
             }
         }
@@ -159,7 +172,7 @@ public class TianshuSiCatalogHttpClient {
                 if (!composed.isEmpty()) {
                     composed.append("\n\n");
                 }
-                composed.append("## Skill [").append(skill.key()).append(" v").append(skill.version()).append("]\n")
+                composed.append("## Skill Specification [").append(skill.key()).append(" v").append(skill.version()).append("]\n")
                         .append(skill.content().trim());
             }
         }
@@ -180,8 +193,9 @@ public class TianshuSiCatalogHttpClient {
                 promptKeys,
                 skillKeys,
                 mcpServerKeys,
-                matched.capabilities(),
-                matched.ragEnabled(),
+                subAgentKeys,
+                capabilities,
+                ragEnabled,
                 matched.inputSchema(),
                 matched.outputSchema(),
                 matched.tags()
@@ -189,11 +203,100 @@ public class TianshuSiCatalogHttpClient {
         return Optional.of(new ResolvedSiAgentVO(summary, composed.toString(), prompts, skills, maxTokens, temperature));
     }
 
+    /**
+     * Resolves a published Tianshu SI {@code MCP} resource and returns only enabled, read-only ({@code LOW} risk) tools.
+     */
+    public Optional<ResolvedSiMcpServerVO> resolveMcpServer(long tenantId, String serverKey) {
+        if (serverKey == null || serverKey.isBlank()) {
+            return Optional.empty();
+        }
+        String trimmedKey = serverKey.trim();
+        List<JsonNode> rawItems = queryResourcesWithFallback(tenantId, "MCP");
+        JsonNode matched = rawItems.stream()
+                .filter(node -> trimmedKey.equals(textOrNull(node.path("resourceKey"))))
+                .findFirst()
+                .orElse(null);
+        if (matched == null) {
+            return Optional.empty();
+        }
+        long resourceId = matched.path("id").asLong(0L);
+        long versionNo = matched.path("currentVersionNo").asLong(matched.path("lastVersionNo").asLong(1L));
+        String specJson = textOrNull(matched.path("specJson"));
+        String digestSha256 = textOrDefault(matched.path("contentSha256"), "0".repeat(64));
+        if (resourceId > 0L && versionNo > 0L) {
+            Optional<JsonNode> ver = fetchVersion(tenantId, resourceId, versionNo);
+            if (ver.isPresent()) {
+                String verSpec = textOrNull(ver.get().path("specJson"));
+                String verDigest = textOrNull(ver.get().path("digestSha256"));
+                if (verSpec != null) {
+                    specJson = verSpec;
+                }
+                if (verDigest != null) {
+                    digestSha256 = verDigest;
+                }
+            }
+        }
+        JsonNode spec = parseJsonObject(specJson);
+        String transport = textOrDefault(spec.path("transport"), "STREAMABLE_HTTP");
+        String protocolVersion = textOrDefault(spec.path("protocolVersion"), "2025-11-25");
+        String endpoint = textOrNull(spec.path("endpoint"));
+        List<SiMcpToolVO> readonlyTools = new ArrayList<>();
+        JsonNode toolsNode = spec.path("tools");
+        if (toolsNode.isArray()) {
+            for (JsonNode t : toolsNode) {
+                String name = textOrNull(t.path("name"));
+                if (name == null) {
+                    continue;
+                }
+                boolean enabled = !t.has("enabled") || t.path("enabled").asBoolean(true);
+                String riskLevel = textOrDefault(t.path("riskLevel"), "LOW").toUpperCase(Locale.ROOT);
+                boolean idempotent = !t.has("idempotent") || t.path("idempotent").asBoolean(true);
+                if (!enabled || !"LOW".equals(riskLevel) || !idempotent) {
+                    log.info("Filtered non-readonly SI MCP tool server={} tool={} enabled={} riskLevel={} idempotent={}",
+                            trimmedKey, name, enabled, riskLevel, idempotent);
+                    continue;
+                }
+                String inputSchemaJson = serializeSchemaNode(t.path("inputSchema"));
+                String outputSchemaJson = serializeSchemaNode(t.path("outputSchema"));
+                readonlyTools.add(new SiMcpToolVO(
+                        textOrDefault(t.path("toolId"), trimmedKey + ":" + name),
+                        name,
+                        textOrDefault(t.path("description"), name),
+                        inputSchemaJson,
+                        outputSchemaJson,
+                        riskLevel,
+                        idempotent,
+                        true,
+                        Set.copyOf(readStringList(t.path("requiredPermissions")))
+                ));
+            }
+        }
+        return Optional.of(new ResolvedSiMcpServerVO(
+                resourceId,
+                trimmedKey,
+                textOrDefault(matched.path("displayName"), trimmedKey),
+                Math.max(1L, versionNo),
+                digestSha256,
+                endpoint,
+                protocolVersion,
+                transport,
+                List.copyOf(readonlyTools)
+        ));
+    }
+
+    private List<JsonNode> queryResourcesWithFallback(long tenantId, String kind) {
+        List<JsonNode> rawItems = queryResources(tenantId, kind, "PUBLISHED", properties.getTianshuEnvCode());
+        if (rawItems.isEmpty() && properties.getTianshuEnvCode() != null && !properties.getTianshuEnvCode().isBlank()) {
+            rawItems = queryResources(tenantId, kind, "PUBLISHED", null);
+        }
+        return rawItems;
+    }
+
     private List<ResolvedSnippetVO> resolveSnippets(long tenantId, String kind, List<String> keys) {
         if (keys == null || keys.isEmpty()) {
             return List.of();
         }
-        List<JsonNode> candidates = queryResources(tenantId, kind, "PUBLISHED", null);
+        List<JsonNode> candidates = queryResourcesWithFallback(tenantId, kind);
         Map<String, JsonNode> byKey = new LinkedHashMap<>();
         for (JsonNode node : candidates) {
             String key = textOrNull(node.path("resourceKey"));
@@ -317,6 +420,31 @@ public class TianshuSiCatalogHttpClient {
         headers.set(HEADER_TIANSHU_TENANT, tenantStr);
     }
 
+    private String serializeSchemaNode(JsonNode schemaNode) {
+        if (schemaNode == null || schemaNode.isMissingNode() || schemaNode.isNull()) {
+            return "{\"type\":\"object\",\"properties\":{}}";
+        }
+        if (schemaNode.isTextual()) {
+            String raw = schemaNode.asText().trim();
+            return raw.isEmpty() ? "{\"type\":\"object\",\"properties\":{}}" : raw;
+        }
+        if (schemaNode.isObject()) {
+            try {
+                return objectMapper.writeValueAsString(schemaNode);
+            } catch (Exception ignored) {
+                return "{\"type\":\"object\",\"properties\":{}}";
+            }
+        }
+        return "{\"type\":\"object\",\"properties\":{}}";
+    }
+
+    private static List<String> readSubAgentKeys(JsonNode spec) {
+        LinkedHashSet<String> keys = new LinkedHashSet<>();
+        keys.addAll(readStringList(spec.path("subAgentKeys")));
+        keys.addAll(readStringList(spec.path("delegateAgentKeys")));
+        return List.copyOf(keys);
+    }
+
     private JsonNode parseJsonObject(String raw) {
         if (raw == null || raw.isBlank()) {
             return objectMapper.createObjectNode();
@@ -386,11 +514,35 @@ public class TianshuSiCatalogHttpClient {
             List<String> promptKeys,
             List<String> skillKeys,
             List<String> mcpServerKeys,
+            List<String> subAgentKeys,
             List<String> capabilities,
             boolean ragEnabled,
             Map<String, Object> inputSchema,
             Map<String, Object> outputSchema,
             List<String> tags) {
+
+        public SiAgentSummaryVO(
+                long resourceId,
+                String resourceKey,
+                String displayName,
+                String description,
+                String envCode,
+                long version,
+                String contentSha256,
+                String modelKey,
+                String systemInstruction,
+                List<String> promptKeys,
+                List<String> skillKeys,
+                List<String> mcpServerKeys,
+                List<String> capabilities,
+                boolean ragEnabled,
+                Map<String, Object> inputSchema,
+                Map<String, Object> outputSchema,
+                List<String> tags) {
+            this(resourceId, resourceKey, displayName, description, envCode, version, contentSha256,
+                    modelKey, systemInstruction, promptKeys, skillKeys, mcpServerKeys, List.of(),
+                    capabilities, ragEnabled, inputSchema, outputSchema, tags);
+        }
     }
 
     public record ResolvedSnippetVO(String kind, String key, long version, String content) {
@@ -403,5 +555,29 @@ public class TianshuSiCatalogHttpClient {
             List<ResolvedSnippetVO> resolvedSkills,
             int maxTokens,
             double temperature) {
+    }
+
+    public record SiMcpToolVO(
+            String toolId,
+            String name,
+            String description,
+            String inputSchemaJson,
+            String outputSchemaJson,
+            String riskLevel,
+            boolean idempotent,
+            boolean enabled,
+            Set<String> requiredPermissions) {
+    }
+
+    public record ResolvedSiMcpServerVO(
+            long resourceId,
+            String serverKey,
+            String displayName,
+            long version,
+            String digestSha256,
+            String endpoint,
+            String protocolVersion,
+            String transport,
+            List<SiMcpToolVO> tools) {
     }
 }

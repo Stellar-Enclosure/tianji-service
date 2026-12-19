@@ -21,8 +21,11 @@ import top.egon.cola.platform.tianji.agent.domain.AgentLedgerException;
 import top.egon.cola.platform.tianji.agent.domain.ClaimedAgentRun;
 import top.egon.cola.platform.tianji.agent.domain.TrustedAgentActor;
 import top.egon.cola.platform.tianji.agent.infrastructure.persistence.AgentLedgerService;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiAgentToolTraceVO.TianjiAgentStreamObserver;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianshuSiCatalogHttpClient.ResolvedSiAgentVO;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianshuSiCatalogHttpClient.ResolvedSiMcpServerVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianshuSiCatalogHttpClient.SiAgentSummaryVO;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianshuSiCatalogHttpClient.SiMcpToolVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.YaoguangKnowledgeHttpClient.YaoguangHitVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.YaoguangKnowledgeHttpClient.YaoguangKnowledgeBaseVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.YaoguangRagToolCallback.ToolCallTraceVO;
@@ -38,29 +41,35 @@ import top.egon.cola.platform.tianji.contract.agent.DefinitionDependenciesDTO;
 import top.egon.cola.platform.tianji.contract.agent.ExecutionPolicyDTO;
 import top.egon.cola.platform.tianji.contract.agent.GetAgentRunQuery;
 import top.egon.cola.platform.tianji.contract.agent.StartAgentRunCommand;
+import top.egon.cola.platform.tianquan.auth.starter.TianquanClientCredentialsClient;
 
+import java.net.http.HttpClient;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 /**
  * Executes published Tianshu SI Agents through {@code agent-flow-starter} (Google ADK
- * {@link AgentFlowFactory} + {@code AgentFlowInMemoryRunner}), backed by Yuheng LLM Gateway
- * ({@code YuhengSpringAiChatModel}) and Yaoguang hybrid RAG tool calling, while durably
- * recording every run in Tianji's {@link AgentLedgerService}.
+ * {@link AgentFlowFactory} + {@code AgentFlowInMemoryRunner}), backed by Yuheng LLM Gateway,
+ * Yaoguang hybrid RAG, Yuheng read-only MCP tools, and recursive Agentic Flow sub-agent collaboration,
+ * while durably recording every parent and child run in Tianji's {@link AgentLedgerService}.
  */
 @Slf4j
 public class TianjiSiAgentFlowExecutionService {
 
     private static final String RUN_MODEL_BEAN = "yuhengRunChatModel";
     private static final String LEDGER_WORKER_OWNER = "tianji-si-agent-flow";
+    private static final int STREAM_CHUNK_CHARS = 24;
 
     private final TianshuSiCatalogHttpClient tianshuClient;
     private final YaoguangKnowledgeHttpClient yaoguangClient;
@@ -70,6 +79,9 @@ public class TianjiSiAgentFlowExecutionService {
     private final AgentLedgerService ledger;
     private final TianjiIntegratedRuntimeProperties properties;
     private final ObjectMapper objectMapper;
+    @Nullable
+    private final TianquanClientCredentialsClient tokenClient;
+    private final HttpClient mcpHttpClient;
 
     public TianjiSiAgentFlowExecutionService(
             TianshuSiCatalogHttpClient tianshuClient,
@@ -79,6 +91,18 @@ public class TianjiSiAgentFlowExecutionService {
             @Nullable AgentLedgerService ledger,
             TianjiIntegratedRuntimeProperties properties,
             ObjectMapper objectMapper) {
+        this(tianshuClient, yaoguangClient, yuhengChatModel, agentFlowFactory, ledger, properties, objectMapper, null);
+    }
+
+    public TianjiSiAgentFlowExecutionService(
+            TianshuSiCatalogHttpClient tianshuClient,
+            YaoguangKnowledgeHttpClient yaoguangClient,
+            ChatModel yuhengChatModel,
+            AgentFlowFactory agentFlowFactory,
+            @Nullable AgentLedgerService ledger,
+            TianjiIntegratedRuntimeProperties properties,
+            ObjectMapper objectMapper,
+            @Nullable TianquanClientCredentialsClient tokenClient) {
         this.tianshuClient = Objects.requireNonNull(tianshuClient, "tianshuClient");
         this.yaoguangClient = Objects.requireNonNull(yaoguangClient, "yaoguangClient");
         this.yuhengChatModel = Objects.requireNonNull(yuhengChatModel, "yuhengChatModel");
@@ -86,6 +110,11 @@ public class TianjiSiAgentFlowExecutionService {
         this.ledger = ledger;
         this.properties = Objects.requireNonNull(properties, "properties");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
+        this.tokenClient = tokenClient;
+        this.mcpHttpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(5))
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .build();
     }
 
     public List<SiAgentSummaryVO> listPublishedAgents(long tenantId) {
@@ -96,6 +125,9 @@ public class TianjiSiAgentFlowExecutionService {
         return yaoguangClient.listKnowledgeBases(tenantId);
     }
 
+    /**
+     * Backward-compatible synchronous execution entrypoint used by REST {@code /execute-si} and Flowable bridge.
+     */
     public SiAgentExecutionResultVO execute(TrustedAgentActor actor, ExecuteSiAgentCommand command) {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(command, "command");
@@ -106,11 +138,74 @@ public class TianjiSiAgentFlowExecutionService {
         if (userPrompt.isBlank()) {
             throw new IllegalArgumentException("prompt or input is required");
         }
+        SiAgentInteractiveExecutionResultVO rich = executeInteractive(
+                actor,
+                new InteractiveSiAgentCommand(
+                        command.agentKey().trim(),
+                        command.version(),
+                        userPrompt,
+                        List.of(),
+                        command.kbIds(),
+                        command.enableRag(),
+                        command.topK(),
+                        command.businessKey(),
+                        command.correlationId(),
+                        command.input()),
+                null);
+        return new SiAgentExecutionResultVO(
+                rich.runId(),
+                rich.status(),
+                rich.agentKey(),
+                rich.agentDisplayName(),
+                rich.agentVersion(),
+                rich.contentSha256(),
+                rich.modelName(),
+                rich.engine(),
+                rich.answer(),
+                rich.legacyToolCalls(),
+                rich.citations(),
+                rich.usage(),
+                rich.durationMs());
+    }
 
+    /**
+     * Interactive multi-turn & Agentic Flow execution entrypoint with real-time stream observation.
+     */
+    public SiAgentInteractiveExecutionResultVO executeInteractive(
+            TrustedAgentActor actor,
+            InteractiveSiAgentCommand command,
+            @Nullable TianjiAgentStreamObserver observer) {
+        Objects.requireNonNull(actor, "actor");
+        Objects.requireNonNull(command, "command");
+        if (command.agentKey() == null || command.agentKey().isBlank()) {
+            throw new IllegalArgumentException("agentKey is required");
+        }
+        if (command.prompt() == null || command.prompt().isBlank()) {
+            throw new IllegalArgumentException("prompt is required");
+        }
+        TianjiAgentStreamObserver safeObserver = observer == null ? TianjiAgentStreamObserver.NOOP : observer;
+        Duration timeout = properties.getExecutionTimeout() != null ? properties.getExecutionTimeout() : Duration.ofSeconds(90);
+        TianjiDelegationExecutionContext rootContext = TianjiDelegationExecutionContext.createRoot(
+                command.agentKey().trim(),
+                properties.getMaxDelegationDepth(),
+                properties.getMaxDelegationsPerTurn(),
+                properties.getMaxTotalTokensPerTurn(),
+                Instant.now().plus(timeout),
+                safeObserver::isCancelled);
+        return executeWithDelegationContext(actor, command, rootContext, safeObserver);
+    }
+
+    SiAgentInteractiveExecutionResultVO executeWithDelegationContext(
+            TrustedAgentActor actor,
+            InteractiveSiAgentCommand command,
+            TianjiDelegationExecutionContext delegationContext,
+            TianjiAgentStreamObserver observer) {
         long startMs = System.currentTimeMillis();
-        ResolvedSiAgentVO resolved = tianshuClient.resolveAgentBundle(actor.tenantId(), command.agentKey().trim(), command.version())
+        String requestedAgentKey = command.agentKey().trim();
+        ResolvedSiAgentVO resolved = delegationContext.resolveAgentPinned(
+                        actor.tenantId(), requestedAgentKey, command.version(), tianshuClient)
                 .orElseThrow(() -> new AgentLedgerException(AgentErrorCodeEnum.TIANJI_RESOURCE_NOT_FOUND,
-                        "Published Tianshu SI Agent not found: " + command.agentKey()));
+                        "Published Tianshu SI Agent not found: " + requestedAgentKey));
 
         String modelName = enforceAllowedModel(resolved.agent().modelKey());
         boolean enableRag = command.enableRag() != null ? command.enableRag() : resolved.agent().ragEnabled();
@@ -118,17 +213,105 @@ public class TianjiSiAgentFlowExecutionService {
                 .filter(id -> id != null && !id.isBlank())
                 .map(String::trim)
                 .toList();
-        int topK = command.topK() != null && command.topK() > 0 ? Math.min(10, command.topK()) : properties.getDefaultTopK();
+        int topK = command.topK() != null && command.topK() > 0
+                ? Math.min(10, command.topK())
+                : properties.getDefaultTopK();
 
-        ClaimedAgentRun claimed = beginLedgerRun(actor, resolved, modelName, userPrompt, command);
+        String effectiveCorrelationId = delegationContext.parentRunId() != null
+                ? delegationContext.parentRunId()
+                : command.correlationId();
+        String composedUserPrompt = composePromptWithHistory(command.history(), command.prompt());
+
+        ClaimedAgentRun claimed = beginLedgerRun(
+                actor, resolved, modelName, composedUserPrompt, command.input(), command.businessKey(),
+                effectiveCorrelationId, delegationContext.depth());
         String runId = claimed != null ? claimed.run().runId() : UUID.randomUUID().toString();
+        observer.onRunStarted(
+                runId,
+                delegationContext.parentRunId(),
+                resolved.agent().resourceKey(),
+                resolved.agent().displayName(),
+                resolved.agent().version(),
+                delegationContext.depth());
 
-        YaoguangRagToolCallback ragTool = enableRag
-                ? new YaoguangRagToolCallback(yaoguangClient, objectMapper, actor.tenantId(), kbIds, topK)
-                : null;
-        List<ToolCallback> tools = ragTool != null ? List.of(ragTool) : List.of();
+        // Isolated tool assembly: ONLY tools explicitly declared on this SI Agent are attached.
+        List<ToolCallback> tools = new ArrayList<>();
+        YaoguangRagToolCallback ragTool = null;
+        if (enableRag) {
+            ragTool = new YaoguangRagToolCallback(
+                    yaoguangClient,
+                    objectMapper,
+                    actor.tenantId(),
+                    kbIds,
+                    topK,
+                    runId,
+                    delegationContext.parentRunId(),
+                    delegationContext.depth(),
+                    observer);
+            tools.add(ragTool);
+        }
 
-        String systemInstruction = buildExecutionInstruction(resolved, enableRag);
+        List<TianjiSiMcpToolCallback> mcpCallbacks = new ArrayList<>();
+        for (String serverKey : resolved.agent().mcpServerKeys()) {
+            Optional<ResolvedSiMcpServerVO> mcpServerOpt =
+                    delegationContext.resolveMcpServerPinned(actor.tenantId(), serverKey, tianshuClient);
+            if (mcpServerOpt.isPresent()) {
+                ResolvedSiMcpServerVO mcpServer = mcpServerOpt.get();
+                for (SiMcpToolVO mcpTool : mcpServer.tools()) {
+                    TianjiSiMcpToolCallback cb = new TianjiSiMcpToolCallback(
+                            mcpServer,
+                            mcpTool,
+                            mcpHttpClient,
+                            tokenClient,
+                            properties,
+                            objectMapper,
+                            actor.tenantId(),
+                            runId,
+                            delegationContext.parentRunId(),
+                            delegationContext.depth(),
+                            observer);
+                    mcpCallbacks.add(cb);
+                    tools.add(cb);
+                }
+            }
+        }
+
+        List<TianjiSubAgentToolCallback> subAgentCallbacks = new ArrayList<>();
+        if (!resolved.agent().subAgentKeys().isEmpty()) {
+            List<SiAgentSummaryVO> catalog = delegationContext.listPublishedAgentsPinned(actor.tenantId(), tianshuClient);
+            Map<String, SiAgentSummaryVO> catalogByKey = new LinkedHashMap<>();
+            for (SiAgentSummaryVO item : catalog) {
+                catalogByKey.putIfAbsent(item.resourceKey(), item);
+            }
+            Set<String> seenTargets = new LinkedHashSet<>();
+            for (String subKey : resolved.agent().subAgentKeys()) {
+                if (subKey == null || subKey.isBlank() || subKey.trim().equals(resolved.agent().resourceKey())) {
+                    continue;
+                }
+                String trimmedSub = subKey.trim();
+                if (!seenTargets.add(trimmedSub)) {
+                    continue;
+                }
+                SiAgentSummaryVO subSummary = catalogByKey.get(trimmedSub);
+                if (subSummary != null) {
+                    TianjiSubAgentToolCallback subCb = new TianjiSubAgentToolCallback(
+                            subSummary,
+                            this,
+                            actor,
+                            runId,
+                            command.businessKey(),
+                            kbIds,
+                            topK,
+                            delegationContext,
+                            observer,
+                            objectMapper);
+                    subAgentCallbacks.add(subCb);
+                    tools.add(subCb);
+                }
+            }
+        }
+
+        String systemInstruction = buildExecutionInstruction(resolved, enableRag, mcpCallbacks, subAgentCallbacks);
         String sanitizedAgentName = sanitizeAdkName(resolved.agent().resourceKey());
         String flowId = "tianji-si-" + sanitizedAgentName + "-" + UUID.randomUUID().toString().substring(0, 8);
 
@@ -138,7 +321,7 @@ public class TianjiSiAgentFlowExecutionService {
                         .model(modelName)
                         .temperature(resolved.temperature())
                         .maxTokens(resolved.maxTokens())
-                        .toolCallbacks(tools)
+                        .toolCallbacks(List.copyOf(tools))
                         .build()
         );
 
@@ -165,7 +348,7 @@ public class TianjiSiAgentFlowExecutionService {
             if (session == null) {
                 throw new IllegalStateException("Agent Flow session creation returned null");
             }
-            Content userContent = Content.fromParts(Part.fromText(userPrompt));
+            Content userContent = Content.fromParts(Part.fromText(composedUserPrompt));
             long timeoutMs = Math.max(5_000L, properties.getExecutionTimeout().toMillis());
             List<Event> events = runner.runAsync(userId, session.id(), userContent)
                     .timeout(timeoutMs, TimeUnit.MILLISECONDS)
@@ -174,11 +357,47 @@ public class TianjiSiAgentFlowExecutionService {
 
             String answer = extractFinalAnswer(events);
             TokenAccumulator tokens = extractUsage(events);
-            List<ToolCallTraceVO> toolTraces = ragTool != null ? ragTool.traces() : List.of();
-            List<YaoguangHitVO> citations = ragTool != null ? ragTool.citations() : List.of();
+            delegationContext.recordTokens(tokens.totalTokens);
+
+            if (delegationContext.depth() == 0 && !answer.isEmpty()) {
+                emitDeltaChunks(answer, observer);
+            }
+
+            List<ToolCallTraceVO> legacyTraces = new ArrayList<>();
+            List<TianjiAgentToolTraceVO> richTraces = new ArrayList<>();
+            Map<String, YaoguangHitVO> mergedCitations = new LinkedHashMap<>();
+
+            if (ragTool != null) {
+                legacyTraces.addAll(ragTool.traces());
+                richTraces.addAll(ragTool.richTraces());
+                for (YaoguangHitVO hit : ragTool.citations()) {
+                    putUniqueCitation(mergedCitations, hit);
+                }
+            }
+            for (TianjiSiMcpToolCallback mcpCb : mcpCallbacks) {
+                for (TianjiAgentToolTraceVO trace : mcpCb.traces()) {
+                    richTraces.add(trace);
+                    legacyTraces.add(new ToolCallTraceVO(
+                            trace.toolName(), trace.argumentsJson(), trace.hitCount(), trace.latencyMs(), trace.status()));
+                }
+            }
+            for (TianjiSubAgentToolCallback subCb : subAgentCallbacks) {
+                for (TianjiAgentToolTraceVO trace : subCb.traces()) {
+                    richTraces.add(trace);
+                    legacyTraces.add(new ToolCallTraceVO(
+                            trace.toolName(), trace.argumentsJson(), trace.hitCount(), trace.latencyMs(), trace.status()));
+                }
+                for (YaoguangHitVO hit : subCb.propagatedCitations()) {
+                    putUniqueCitation(mergedCitations, hit);
+                }
+            }
+
+            List<YaoguangHitVO> citations = List.copyOf(mergedCitations.values());
             long durationMs = System.currentTimeMillis() - startMs;
 
-            Map<String, Object> outputMap = buildOutputMap(resolved, modelName, answer, toolTraces, citations, durationMs);
+            Map<String, Object> outputMap = buildOutputMap(
+                    resolved, modelName, answer, legacyTraces, richTraces, citations, durationMs,
+                    delegationContext.parentRunId(), delegationContext.depth());
             AgentUsageDTO usage = tokens.toUsageDto();
 
             if (claimed != null && ledger != null) {
@@ -194,8 +413,10 @@ public class TianjiSiAgentFlowExecutionService {
                 ));
             }
 
-            return new SiAgentExecutionResultVO(
+            return new SiAgentInteractiveExecutionResultVO(
                     runId,
+                    delegationContext.parentRunId(),
+                    delegationContext.depth(),
                     AgentRunStatusEnum.COMPLETED.name(),
                     resolved.agent().resourceKey(),
                     resolved.agent().displayName(),
@@ -204,14 +425,15 @@ public class TianjiSiAgentFlowExecutionService {
                     modelName,
                     "agent-flow-starter",
                     answer,
-                    toolTraces,
+                    List.copyOf(legacyTraces),
+                    List.copyOf(richTraces),
                     citations,
                     new TokenUsageVO(tokens.inputTokens, tokens.outputTokens, tokens.totalTokens),
-                    durationMs
-            );
+                    durationMs);
         } catch (RuntimeException failure) {
-            log.warn("SI Agent Flow execution failed runId={} agentKey={} model={} errorType={} msg={}",
-                    runId, resolved.agent().resourceKey(), modelName, failure.getClass().getSimpleName(), failure.getMessage());
+            log.warn("SI Agent Flow execution failed runId={} parentRunId={} depth={} agentKey={} model={} errorType={} msg={}",
+                    runId, delegationContext.parentRunId(), delegationContext.depth(),
+                    resolved.agent().resourceKey(), modelName, failure.getClass().getSimpleName(), failure.getMessage());
             if (claimed != null && ledger != null) {
                 try {
                     ledger.finish(actor, claimed.lease(), claimed.run().revision(), new AgentExecutionResult(
@@ -240,12 +462,52 @@ public class TianjiSiAgentFlowExecutionService {
         }
     }
 
+    private static void emitDeltaChunks(String answer, TianjiAgentStreamObserver observer) {
+        int len = answer.length();
+        for (int offset = 0; offset < len; offset += STREAM_CHUNK_CHARS) {
+            if (observer.isCancelled()) {
+                return;
+            }
+            int end = Math.min(len, offset + STREAM_CHUNK_CHARS);
+            observer.onDelta(answer.substring(offset, end));
+        }
+    }
+
+    private static void putUniqueCitation(Map<String, YaoguangHitVO> map, YaoguangHitVO hit) {
+        String key = (hit.chunkId() == null || hit.chunkId().isBlank())
+                ? hit.documentId() + ":" + hit.title()
+                : hit.chunkId();
+        map.putIfAbsent(key, hit);
+    }
+
+    private String composePromptWithHistory(List<ChatHistoryMessageVO> history, String latestUserPrompt) {
+        if (history == null || history.isEmpty()) {
+            return latestUserPrompt.trim();
+        }
+        int maxMessages = Math.max(2, properties.getMaxHistoryTurns() * 2);
+        int startIndex = Math.max(0, history.size() - maxMessages);
+        StringBuilder sb = new StringBuilder("[Conversation History]\n");
+        for (int i = startIndex; i < history.size(); i++) {
+            ChatHistoryMessageVO msg = history.get(i);
+            if (msg == null || msg.content() == null || msg.content().isBlank()) {
+                continue;
+            }
+            String label = "assistant".equalsIgnoreCase(msg.role()) ? "Assistant" : "User";
+            sb.append(label).append(": ").append(truncate(msg.content().trim(), 2_000)).append('\n');
+        }
+        sb.append("\n[Current User Message]\n").append(latestUserPrompt.trim());
+        return sb.toString();
+    }
+
     private ClaimedAgentRun beginLedgerRun(
             TrustedAgentActor actor,
             ResolvedSiAgentVO resolved,
             String modelName,
             String userPrompt,
-            ExecuteSiAgentCommand command) {
+            @Nullable Map<String, Object> extraInput,
+            @Nullable String businessKey,
+            @Nullable String correlationId,
+            int depth) {
         if (ledger == null) {
             return null;
         }
@@ -289,19 +551,23 @@ public class TianjiSiAgentFlowExecutionService {
                 }
             }
             Map<String, Object> taskData = new LinkedHashMap<>();
-            if (command.input() != null) {
-                taskData.putAll(command.input());
+            if (extraInput != null) {
+                taskData.putAll(extraInput);
             }
             taskData.put("agentKey", defKey);
             taskData.put("modelName", modelName);
+            taskData.put("delegationDepth", depth);
+            if (correlationId != null && !correlationId.isBlank()) {
+                taskData.put("parentRunId", correlationId);
+            }
             String idempotencyKey = "si-exec-" + UUID.randomUUID();
             AgentRunDTO queued = ledger.start(actor, new StartAgentRunCommand(
                     defKey,
                     defVersion,
                     null,
                     idempotencyKey,
-                    command.businessKey(),
-                    command.correlationId(),
+                    businessKey,
+                    correlationId,
                     new AgentInputDTO(truncate(userPrompt, 16_000), List.of(), taskData),
                     null
             ));
@@ -349,13 +615,25 @@ public class TianjiSiAgentFlowExecutionService {
         return "";
     }
 
-    private static String buildExecutionInstruction(ResolvedSiAgentVO resolved, boolean enableRag) {
+    private static String buildExecutionInstruction(
+            ResolvedSiAgentVO resolved,
+            boolean enableRag,
+            List<TianjiSiMcpToolCallback> mcpCallbacks,
+            List<TianjiSubAgentToolCallback> subAgentCallbacks) {
         StringBuilder sb = new StringBuilder(resolved.composedSystemInstruction());
         if (enableRag) {
             sb.append("\n\nWhen the user asks about Stellar Enclosure specifications, error codes, architecture, "
-                    + "policies, or operational procedures, ALWAYS call the `")
+                            + "policies, or operational procedures, call the `")
                     .append(YaoguangRagToolCallback.TOOL_NAME)
-                    .append("` tool first and cite the retrieved document titles or chunkIds in your answer.");
+                    .append("` tool and cite the retrieved document titles or chunkIds in your answer.");
+        }
+        if (!mcpCallbacks.isEmpty()) {
+            sb.append("\n\nYou have access to read-only Stellar platform MCP tools (prefixed with `mcp__`). "
+                    + "Use them when live platform metadata or catalog state is requested.");
+        }
+        if (!subAgentCallbacks.isEmpty()) {
+            sb.append("\n\nYou can delegate specialized subtasks to collaborator SI Agents via `call_agent__*` tools "
+                    + "when deeper domain analysis or dedicated knowledge research improves accuracy.");
         }
         return sb.toString();
     }
@@ -405,8 +683,11 @@ public class TianjiSiAgentFlowExecutionService {
             String modelName,
             String answer,
             List<ToolCallTraceVO> toolTraces,
+            List<TianjiAgentToolTraceVO> richTraces,
             List<YaoguangHitVO> citations,
-            long durationMs) {
+            long durationMs,
+            @Nullable String parentRunId,
+            int depth) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("answer", answer);
         out.put("agentKey", resolved.agent().resourceKey());
@@ -414,6 +695,10 @@ public class TianjiSiAgentFlowExecutionService {
         out.put("modelName", modelName);
         out.put("engine", "agent-flow-starter");
         out.put("durationMs", durationMs);
+        out.put("delegationDepth", depth);
+        if (parentRunId != null) {
+            out.put("parentRunId", parentRunId);
+        }
         List<Map<String, Object>> traceMaps = new ArrayList<>();
         for (ToolCallTraceVO t : toolTraces) {
             Map<String, Object> m = new LinkedHashMap<>();
@@ -425,6 +710,7 @@ public class TianjiSiAgentFlowExecutionService {
             traceMaps.add(m);
         }
         out.put("toolCalls", traceMaps);
+        out.put("richToolCalls", richTraces.stream().map(TianjiSiAgentFlowExecutionService::toRichTraceMap).toList());
         List<Map<String, Object>> citationMaps = new ArrayList<>();
         for (YaoguangHitVO c : citations) {
             Map<String, Object> m = new LinkedHashMap<>();
@@ -439,6 +725,24 @@ public class TianjiSiAgentFlowExecutionService {
         }
         out.put("citations", citationMaps);
         return out;
+    }
+
+    private static Map<String, Object> toRichTraceMap(TianjiAgentToolTraceVO trace) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("callId", trace.callId());
+        m.put("kind", trace.kind());
+        m.put("toolName", trace.toolName());
+        m.put("targetKey", trace.targetKey());
+        m.put("runId", trace.runId());
+        m.put("parentRunId", trace.parentRunId());
+        m.put("depth", trace.depth());
+        m.put("argumentsJson", trace.argumentsJson());
+        m.put("resultSummary", trace.resultSummary());
+        m.put("hitCount", trace.hitCount());
+        m.put("latencyMs", trace.latencyMs());
+        m.put("status", trace.status());
+        m.put("childCalls", trace.childCalls().stream().map(TianjiSiAgentFlowExecutionService::toRichTraceMap).toList());
+        return m;
     }
 
     private static String sanitizeAdkName(String key) {
@@ -499,6 +803,9 @@ public class TianjiSiAgentFlowExecutionService {
         }
     }
 
+    public record ChatHistoryMessageVO(String role, String content) {
+    }
+
     public record ExecuteSiAgentCommand(
             String agentKey,
             Long version,
@@ -509,6 +816,32 @@ public class TianjiSiAgentFlowExecutionService {
             Integer topK,
             String businessKey,
             String correlationId) {
+    }
+
+    public record InteractiveSiAgentCommand(
+            String agentKey,
+            @Nullable Long version,
+            String prompt,
+            List<ChatHistoryMessageVO> history,
+            @Nullable List<String> kbIds,
+            @Nullable Boolean enableRag,
+            @Nullable Integer topK,
+            @Nullable String businessKey,
+            @Nullable String correlationId,
+            @Nullable Map<String, Object> input) {
+
+        public InteractiveSiAgentCommand(
+                String agentKey,
+                @Nullable Long version,
+                String prompt,
+                List<ChatHistoryMessageVO> history,
+                @Nullable List<String> kbIds,
+                @Nullable Boolean enableRag,
+                @Nullable Integer topK,
+                @Nullable String businessKey,
+                @Nullable String correlationId) {
+            this(agentKey, version, prompt, history, kbIds, enableRag, topK, businessKey, correlationId, null);
+        }
     }
 
     public record TokenUsageVO(long inputTokens, long outputTokens, long totalTokens) {
@@ -525,6 +858,25 @@ public class TianjiSiAgentFlowExecutionService {
             String engine,
             String answer,
             List<ToolCallTraceVO> toolCalls,
+            List<YaoguangHitVO> citations,
+            TokenUsageVO usage,
+            long durationMs) {
+    }
+
+    public record SiAgentInteractiveExecutionResultVO(
+            String runId,
+            @Nullable String parentRunId,
+            int delegationDepth,
+            String status,
+            String agentKey,
+            String agentDisplayName,
+            long agentVersion,
+            String contentSha256,
+            String modelName,
+            String engine,
+            String answer,
+            List<ToolCallTraceVO> legacyToolCalls,
+            List<TianjiAgentToolTraceVO> richToolCalls,
             List<YaoguangHitVO> citations,
             TokenUsageVO usage,
             long durationMs) {

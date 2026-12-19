@@ -123,4 +123,29 @@ class TianjiAgentTianquanSessionBridgeFilterTest {
         assertEquals("stellar-tester", auth.getPrincipal().identity().subject());
         assertEquals("https://tianquan.stellar.internal/tenants/1", seenIssuer.get());
     }
+
+    @Test
+    void allowsPortalSubscribedUserOnChatAndCatalogPathsWhileBlockingRawRunEndpoints() throws Exception {
+        TianjiAgentTianquanActorResolver portalOnlyResolver = req -> new TianjiAgentTianquanActor(
+                1L, "control", false, 200L, "portal-user", Set.of("portal"));
+        TianjiAgentTianquanSessionBridgeFilter bridge = new TianjiAgentTianquanSessionBridgeFilter(
+                portalOnlyResolver, null);
+
+        MockHttpServletRequest chatReq = new MockHttpServletRequest("GET", "/api/tianji/v1/agent-runs/chats");
+        chatReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer tq_portal_user_token");
+        MockHttpServletResponse chatRes = new MockHttpServletResponse();
+        AtomicReference<Object> seenChatAuth = new AtomicReference<>();
+        bridge.doFilter(chatReq, chatRes, (req, res) ->
+                seenChatAuth.set(SecurityContextHolder.getContext().getAuthentication()));
+        assertEquals(200, chatRes.getStatus());
+        assertInstanceOf(Rbac3AuthenticationToken.class, seenChatAuth.get());
+
+        SecurityContextHolder.clearContext();
+
+        MockHttpServletRequest rawRunsReq = new MockHttpServletRequest("GET", "/api/tianji/v1/agent-runs");
+        rawRunsReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer tq_portal_user_token");
+        MockHttpServletResponse rawRunsRes = new MockHttpServletResponse();
+        bridge.doFilter(rawRunsReq, rawRunsRes, (req, res) -> { });
+        assertEquals(403, rawRunsRes.getStatus());
+    }
 }

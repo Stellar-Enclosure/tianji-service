@@ -10,6 +10,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.client.RestClient;
 import top.egon.cola.component.agentflow.runtime.AgentFlowFactory;
 import top.egon.cola.component.agentflow.runtime.SpringAiModelAdapterFactory;
@@ -18,13 +19,14 @@ import top.egon.cola.component.llmclient.auth.YuhengServiceTokenInterceptor;
 import top.egon.cola.platform.tianji.agent.infrastructure.persistence.AgentLedgerService;
 import top.egon.cola.platform.tianquan.auth.starter.TianquanClientCredentialsClient;
 
+import javax.sql.DataSource;
 import java.time.Duration;
 
 /**
  * Wires Tianji Agent Server's live integration with Yuheng LLM Gateway ({@code llm-client-starter}),
  * Google ADK ({@code agent-flow-starter}), Tianshu SI Catalog, and Yaoguang Hybrid RAG.
  */
-@Configuration(proxyBeanMethods = false)
+@Configuration(value = "tianjiIntegratedRuntimeConfiguration", proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "stellar.tianji.agent.integrated-runtime", name = "enabled", havingValue = "true")
 @EnableConfigurationProperties(TianjiIntegratedRuntimeProperties.class)
 public class TianjiIntegratedRuntimeConfiguration {
@@ -92,7 +94,8 @@ public class TianjiIntegratedRuntimeConfiguration {
             @Qualifier("tianjiSiAgentFlowFactory") AgentFlowFactory agentFlowFactory,
             ObjectProvider<AgentLedgerService> ledgerProvider,
             TianjiIntegratedRuntimeProperties properties,
-            ObjectProvider<ObjectMapper> objectMappers) {
+            ObjectProvider<ObjectMapper> objectMappers,
+            ObjectProvider<TianquanClientCredentialsClient> tokenClients) {
         ChatModel chatModel = yuhengSpringAiChatModel;
         return new TianjiSiAgentFlowExecutionService(
                 tianshuClient,
@@ -100,6 +103,31 @@ public class TianjiIntegratedRuntimeConfiguration {
                 chatModel,
                 agentFlowFactory,
                 ledgerProvider.getIfAvailable(),
+                properties,
+                objectMappers.getIfAvailable(ObjectMapper::new),
+                tokenClients.getIfAvailable()
+        );
+    }
+
+    @Bean("tianjiSiAgentChatRepository")
+    TianjiSiAgentChatRepository tianjiSiAgentChatRepository(
+            @Qualifier("dataSource") ObjectProvider<DataSource> primaryDataSource,
+            ObjectProvider<DataSource> fallbackDataSources,
+            ObjectProvider<ObjectMapper> objectMappers) {
+        DataSource dataSource = primaryDataSource.getIfAvailable(fallbackDataSources::getIfUnique);
+        JdbcTemplate jdbcTemplate = dataSource != null ? new JdbcTemplate(dataSource) : null;
+        return new TianjiSiAgentChatRepository(jdbcTemplate, objectMappers.getIfAvailable(ObjectMapper::new));
+    }
+
+    @Bean("tianjiSiAgentChatService")
+    TianjiSiAgentChatService tianjiSiAgentChatService(
+            @Qualifier("tianjiSiAgentChatRepository") TianjiSiAgentChatRepository chatRepository,
+            @Qualifier("tianjiSiAgentFlowExecutionService") TianjiSiAgentFlowExecutionService executionService,
+            TianjiIntegratedRuntimeProperties properties,
+            ObjectProvider<ObjectMapper> objectMappers) {
+        return new TianjiSiAgentChatService(
+                chatRepository,
+                executionService,
                 properties,
                 objectMappers.getIfAvailable(ObjectMapper::new)
         );

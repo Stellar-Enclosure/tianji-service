@@ -7,6 +7,8 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.DefaultToolDefinition;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.metadata.ToolMetadata;
+import org.springframework.lang.Nullable;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiAgentToolTraceVO.TianjiAgentStreamObserver;
 import top.egon.cola.platform.tianji.agent.server.integration.live.YaoguangKnowledgeHttpClient.YaoguangHitVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.YaoguangKnowledgeHttpClient.YaoguangRetrievalResultVO;
 
@@ -15,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -57,7 +60,14 @@ public class YaoguangRagToolCallback implements ToolCallback {
     private final long tenantId;
     private final List<String> pinnedKbIds;
     private final int defaultTopK;
+    @Nullable
+    private final String owningRunId;
+    @Nullable
+    private final String parentRunId;
+    private final int depth;
+    private final TianjiAgentStreamObserver observer;
     private final List<ToolCallTraceVO> traces = new CopyOnWriteArrayList<>();
+    private final List<TianjiAgentToolTraceVO> richTraces = new CopyOnWriteArrayList<>();
     private final List<YaoguangHitVO> collectedHits = new CopyOnWriteArrayList<>();
 
     public YaoguangRagToolCallback(
@@ -66,11 +76,28 @@ public class YaoguangRagToolCallback implements ToolCallback {
             long tenantId,
             List<String> pinnedKbIds,
             int defaultTopK) {
+        this(knowledgeClient, objectMapper, tenantId, pinnedKbIds, defaultTopK, null, null, 0, null);
+    }
+
+    public YaoguangRagToolCallback(
+            YaoguangKnowledgeHttpClient knowledgeClient,
+            ObjectMapper objectMapper,
+            long tenantId,
+            List<String> pinnedKbIds,
+            int defaultTopK,
+            @Nullable String owningRunId,
+            @Nullable String parentRunId,
+            int depth,
+            @Nullable TianjiAgentStreamObserver observer) {
         this.knowledgeClient = Objects.requireNonNull(knowledgeClient, "knowledgeClient");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
         this.tenantId = tenantId;
         this.pinnedKbIds = pinnedKbIds == null ? List.of() : List.copyOf(pinnedKbIds);
         this.defaultTopK = Math.max(1, Math.min(10, defaultTopK));
+        this.owningRunId = owningRunId;
+        this.parentRunId = parentRunId;
+        this.depth = depth;
+        this.observer = observer == null ? TianjiAgentStreamObserver.NOOP : observer;
     }
 
     @Override
@@ -86,6 +113,7 @@ public class YaoguangRagToolCallback implements ToolCallback {
     @Override
     public String call(String toolInput) {
         long start = System.currentTimeMillis();
+        String callId = "rag-" + UUID.randomUUID().toString().substring(0, 8);
         String query = "";
         int topK = defaultTopK;
         try {
@@ -99,17 +127,47 @@ public class YaoguangRagToolCallback implements ToolCallback {
         } catch (Exception ex) {
             query = toolInput == null ? "" : toolInput.trim();
         }
+        String rawArgs = toolInput == null ? "{}" : toolInput;
+        String targetKey = pinnedKbIds.isEmpty() ? "yaoguang-workspace" : String.join(",", pinnedKbIds);
+        observer.onToolCallStarted(new TianjiAgentToolTraceVO(
+                callId, "RAG", TOOL_NAME, targetKey, owningRunId, parentRunId, depth,
+                rawArgs, null, 0, 0L, "RUNNING", List.of()));
+
         if (query.isBlank()) {
-            traces.add(new ToolCallTraceVO(TOOL_NAME, toolInput == null ? "{}" : toolInput, 0,
-                    System.currentTimeMillis() - start, "EMPTY_QUERY"));
+            long latency = System.currentTimeMillis() - start;
+            traces.add(new ToolCallTraceVO(TOOL_NAME, rawArgs, 0, latency, "EMPTY_QUERY"));
+            TianjiAgentToolTraceVO emptyTrace = new TianjiAgentToolTraceVO(
+                    callId, "RAG", TOOL_NAME, targetKey, owningRunId, parentRunId, depth,
+                    rawArgs, "query is empty", 0, latency, "EMPTY_QUERY", List.of());
+            richTraces.add(emptyTrace);
+            observer.onToolCallFinished(emptyTrace);
             return "{\"hits\":[],\"message\":\"query is empty\"}";
         }
 
         YaoguangRetrievalResultVO retrieval = knowledgeClient.retrieve(tenantId, query, pinnedKbIds, topK, "HYBRID");
         collectedHits.addAll(retrieval.hits());
+        for (YaoguangHitVO hit : retrieval.hits()) {
+            observer.onCitation(hit);
+        }
         long latencyMs = System.currentTimeMillis() - start;
-        traces.add(new ToolCallTraceVO(TOOL_NAME, "{\"query\":" + quote(query) + ",\"topK\":" + topK + "}",
-                retrieval.hits().size(), latencyMs, "OK"));
+        String normalizedArgs = "{\"query\":" + quote(query) + ",\"topK\":" + topK + "}";
+        traces.add(new ToolCallTraceVO(TOOL_NAME, normalizedArgs, retrieval.hits().size(), latencyMs, "OK"));
+        TianjiAgentToolTraceVO okTrace = new TianjiAgentToolTraceVO(
+                callId,
+                "RAG",
+                TOOL_NAME,
+                targetKey,
+                owningRunId,
+                parentRunId,
+                depth,
+                normalizedArgs,
+                "命中 " + retrieval.hits().size() + " 条知识库片段",
+                retrieval.hits().size(),
+                latencyMs,
+                "OK",
+                List.of());
+        richTraces.add(okTrace);
+        observer.onToolCallFinished(okTrace);
 
         try {
             List<Map<String, Object>> compactHits = new ArrayList<>();
@@ -138,6 +196,10 @@ public class YaoguangRagToolCallback implements ToolCallback {
 
     public List<ToolCallTraceVO> traces() {
         return List.copyOf(traces);
+    }
+
+    public List<TianjiAgentToolTraceVO> richTraces() {
+        return List.copyOf(richTraces);
     }
 
     public List<YaoguangHitVO> citations() {

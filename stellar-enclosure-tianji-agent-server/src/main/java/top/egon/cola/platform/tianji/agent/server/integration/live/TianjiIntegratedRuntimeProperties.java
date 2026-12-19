@@ -30,6 +30,9 @@ public class TianjiIntegratedRuntimeProperties {
     private String yuhengAudience = "yuheng";
     private List<String> yuhengScopes = List.of("gateway:read");
 
+    private String mcpBaseUrl = "http://yuheng-mcp-service.ziwei-test.svc.cluster.local:18084";
+    private Duration mcpTimeout = Duration.ofSeconds(15);
+
     /**
      * Strict model allowlist enforced across all Tianshu SI Agent executions.
      */
@@ -38,4 +41,13 @@ public class TianjiIntegratedRuntimeProperties {
 
     private int defaultTopK = 5;
     private Duration executionTimeout = Duration.ofSeconds(90);
+
+    /**
+     * Agentic Flow sub-agent delegation and interactive multi-turn chat guardrails.
+     */
+    private int maxDelegationDepth = 2;
+    private int maxDelegationsPerTurn = 6;
+    private long maxTotalTokensPerTurn = 32_768L;
+    private int maxHistoryTurns = 10;
+    private String defaultChatAgentKey = "portal-general-assistant";
 }
