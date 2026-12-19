@@ -6,7 +6,7 @@ import org.flowable.engine.HistoryService;
 import org.flowable.engine.ManagementService;
 import org.flowable.engine.RuntimeService;
 import org.flowable.spring.SpringProcessEngineConfiguration;
-import org.flywaydb.core.Flyway;
+import top.egon.cola.platform.tianji.worker.TianjiSqlMigrationRunner;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -165,7 +165,7 @@ public final class WorkerCompensationFlowableScenarios {
 
     private static void provision(DriverManagerDataSource bootstrapSource, JdbcTemplate business, String user) {
         CompensationBusinessFixture.createBusinessTables(business);
-        Flyway flyway = Flyway.configure().dataSource(bootstrapSource).schemas(SCHEMA).defaultSchema(SCHEMA)
+        TianjiSqlMigrationRunner flyway = TianjiSqlMigrationRunner.configure().dataSource(bootstrapSource).schemas(SCHEMA).defaultSchema(SCHEMA)
                 .table("tianji_worker_schema_history").baselineVersion("0").baselineOnMigrate(true)
                 .locations("classpath:db/tianji-worker").target("2").cleanDisabled(true).load();
         assertEquals(2, flyway.migrate().migrationsExecuted);

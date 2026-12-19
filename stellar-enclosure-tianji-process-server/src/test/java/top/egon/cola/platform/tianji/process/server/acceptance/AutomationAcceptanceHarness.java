@@ -851,7 +851,6 @@ final class AutomationAcceptanceHarness implements AutoCloseable {
         properties.setProperty("spring.datasource.url", store.lock.jdbcUrl());
         properties.setProperty("spring.datasource.username", store.user("runtime"));
         properties.setProperty("spring.datasource.password", store.password("runtime"));
-        properties.setProperty("spring.flyway.enabled", "false");
         properties.setProperty("spring.sql.init.mode", "never");
         if (role == Role.WORKER) {
             properties.setProperty(FIXTURE + "process-relay", endpoint(Role.PROCESS).toASCIIString());

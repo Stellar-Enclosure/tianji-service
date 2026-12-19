@@ -371,7 +371,6 @@ public final class ExpenseAgentAcceptanceMain {
                 || port == null || !port.matches("[1-9][0-9]{0,4}") || Integer.parseInt(port) > 65_535
                 || jdbc == null || !jdbc.startsWith("jdbc:postgresql://")
                 || !"true".equals(settings.getProperty("server.ssl.enabled"))
-                || !"false".equals(settings.getProperty("spring.flyway.enabled"))
                 || !"never".equals(settings.getProperty("spring.sql.init.mode"))) throw unavailable();
         return settings;
     }

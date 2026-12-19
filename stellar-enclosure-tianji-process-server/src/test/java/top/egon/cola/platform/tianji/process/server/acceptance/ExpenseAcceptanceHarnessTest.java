@@ -266,7 +266,7 @@ class ExpenseAcceptanceHarnessTest {
             var keyStore = Path.of(role == ChildRole.AGENT ? manifest.tls().agentKeyStore() : manifest.tls().processKeyStore());
             return Map.of("server.address", "127.0.0.1", "server.port", Integer.toString(endpoint.getPort()),
                     "server.ssl.enabled", "true", "server.ssl.key-store", keyStore.toUri().toASCIIString(),
-                    "spring.flyway.enabled", "false", "spring.sql.init.mode", "never", "spring.datasource.url", source.jdbcUrl(),
+                    "spring.sql.init.mode", "never", "spring.datasource.url", source.jdbcUrl(),
                     "spring.datasource.username", source.runtimeRole(), "spring.datasource.password", "fixture-private-password");
         }
 

@@ -17,7 +17,7 @@ import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.delegate.JavaDelegate;
 import org.flowable.job.service.impl.asyncexecutor.AsyncExecutor;
 import org.flowable.spring.SpringProcessEngineConfiguration;
-import org.flywaydb.core.Flyway;
+import top.egon.cola.platform.tianji.worker.TianjiSqlMigrationRunner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -166,7 +166,7 @@ class ProcessServerPostgresTest {
         if (jdbc.queryForObject("SELECT count(*) FROM pg_namespace WHERE nspname = ?", Integer.class, SCHEMA) != 0) {
             throw new IllegalStateException("integration tests require a fresh database without the process schema");
         }
-        Flyway flyway = Flyway.configure().dataSource(bootstrap).schemas(SCHEMA).defaultSchema(SCHEMA)
+        TianjiSqlMigrationRunner flyway = TianjiSqlMigrationRunner.configure().dataSource(bootstrap).schemas(SCHEMA).defaultSchema(SCHEMA)
                 .locations("classpath:db/transactional-outbox/postgresql").cleanDisabled(true).load();
         flyway.migrate();
         flyway.validate();
@@ -179,7 +179,7 @@ class ProcessServerPostgresTest {
             assertNotNull(ignored.getBean(CmmnRepositoryService.class));
             assertNotNull(ignored.getBean(DmnRepositoryService.class));
         }
-        Flyway platform = Flyway.configure().dataSource(bootstrap).schemas(SCHEMA).defaultSchema(SCHEMA)
+        TianjiSqlMigrationRunner platform = TianjiSqlMigrationRunner.configure().dataSource(bootstrap).schemas(SCHEMA).defaultSchema(SCHEMA)
                 .table("tianji_process_schema_history").baselineVersion("0")
                 .locations("classpath:db/tianji-process").target("1").cleanDisabled(true).load();
         platform.baseline();
@@ -215,34 +215,34 @@ class ProcessServerPostgresTest {
                     VALUES (991,'USER','alice','START','legacy-command',?,'legacy','legacy-correlation','APPLIED',?,clock_timestamp())
                     """, requestHash, legacyInstance);
         }
-        Flyway version2 = Flyway.configure().dataSource(bootstrap).schemas(SCHEMA).defaultSchema(SCHEMA)
+        TianjiSqlMigrationRunner version2 = TianjiSqlMigrationRunner.configure().dataSource(bootstrap).schemas(SCHEMA).defaultSchema(SCHEMA)
                 .table("tianji_process_schema_history").baselineVersion("0")
                 .locations("classpath:db/tianji-process").target("2").cleanDisabled(true).load();
         assertEquals(1, version2.migrate().migrationsExecuted);
         Integer version2Checksum = jdbc.queryForObject("SELECT checksum FROM tianji_process.tianji_process_schema_history WHERE version='2'", Integer.class);
-        Flyway upgraded = Flyway.configure().dataSource(bootstrap).schemas(SCHEMA).defaultSchema(SCHEMA)
+        TianjiSqlMigrationRunner upgraded = TianjiSqlMigrationRunner.configure().dataSource(bootstrap).schemas(SCHEMA).defaultSchema(SCHEMA)
                 .table("tianji_process_schema_history").baselineVersion("0")
                 .locations("classpath:db/tianji-process").target("3").cleanDisabled(true).load();
         assertEquals(1, upgraded.migrate().migrationsExecuted);
         upgraded.validate();
         Integer version3Checksum = jdbc.queryForObject("SELECT checksum FROM tianji_process.tianji_process_schema_history WHERE version='3'", Integer.class);
-        Flyway workerSchema = Flyway.configure().dataSource(bootstrap).schemas(SCHEMA).defaultSchema(SCHEMA)
+        TianjiSqlMigrationRunner workerSchema = TianjiSqlMigrationRunner.configure().dataSource(bootstrap).schemas(SCHEMA).defaultSchema(SCHEMA)
                 .table("tianji_process_schema_history").baselineVersion("0")
                 .locations("classpath:db/tianji-process").target("4").cleanDisabled(true).load();
         assertEquals(1, workerSchema.migrate().migrationsExecuted);
         workerSchema.validate();
-        Flyway dispatchSchema = Flyway.configure().dataSource(bootstrap).schemas(SCHEMA).defaultSchema(SCHEMA)
+        TianjiSqlMigrationRunner dispatchSchema = TianjiSqlMigrationRunner.configure().dataSource(bootstrap).schemas(SCHEMA).defaultSchema(SCHEMA)
                 .table("tianji_process_schema_history").baselineVersion("0")
                 .locations("classpath:db/tianji-process").target("5").cleanDisabled(true).load();
         assertEquals(1, dispatchSchema.migrate().migrationsExecuted);
         dispatchSchema.validate();
-        Flyway inboxSchema = Flyway.configure().dataSource(bootstrap).schemas(SCHEMA).defaultSchema(SCHEMA)
+        TianjiSqlMigrationRunner inboxSchema = TianjiSqlMigrationRunner.configure().dataSource(bootstrap).schemas(SCHEMA).defaultSchema(SCHEMA)
                 .table("tianji_process_schema_history").baselineVersion("0")
                 .locations("classpath:db/tianji-process").target("6").cleanDisabled(true).load();
         assertEquals(1, inboxSchema.migrate().migrationsExecuted);
         inboxSchema.validate();
         List<Integer> beforeHumanTasks = jdbc.query("SELECT checksum FROM tianji_process.tianji_process_schema_history ORDER BY installed_rank", (rs, row) -> rs.getInt(1));
-        Flyway humanSchema = Flyway.configure().dataSource(bootstrap).schemas(SCHEMA).defaultSchema(SCHEMA)
+        TianjiSqlMigrationRunner humanSchema = TianjiSqlMigrationRunner.configure().dataSource(bootstrap).schemas(SCHEMA).defaultSchema(SCHEMA)
                 .table("tianji_process_schema_history").baselineVersion("0")
                 .locations("classpath:db/tianji-process").target("7").cleanDisabled(true).load();
         assertEquals(1, humanSchema.migrate().migrationsExecuted); humanSchema.validate();
@@ -257,7 +257,7 @@ class ProcessServerPostgresTest {
         assertEquals("LEGACY", jdbc.queryForObject("SELECT subject_issuer FROM tianji_process.tianji_process_command_receipt "
                 + "WHERE tenant_id=991 AND command_id='legacy-command'", String.class));
         var beforeCase = jdbc.query("SELECT checksum FROM tianji_process.tianji_process_schema_history ORDER BY installed_rank", (rs, row) -> rs.getInt(1));
-        var caseSchema = Flyway.configure().dataSource(bootstrap).schemas(SCHEMA).defaultSchema(SCHEMA)
+        var caseSchema = TianjiSqlMigrationRunner.configure().dataSource(bootstrap).schemas(SCHEMA).defaultSchema(SCHEMA)
                 .table("tianji_process_schema_history").baselineVersion("0").locations("classpath:db/tianji-process").target("8").cleanDisabled(true).load();
         assertEquals(1, caseSchema.migrate().migrationsExecuted); caseSchema.validate();
         assertEquals(beforeCase, jdbc.query("SELECT checksum FROM tianji_process.tianji_process_schema_history WHERE version<>'8' ORDER BY installed_rank", (rs, row) -> rs.getInt(1)));
@@ -584,7 +584,7 @@ class ProcessServerPostgresTest {
                         "stellar.tianji.process.worker.registrations[0].effect-safety=TRANSACTIONAL_RECEIPT",
                         "spring.datasource.url=" + scopedUrl,
                         "spring.datasource.username=" + runtimeUser,
-                        "spring.sql.init.mode=never", "spring.flyway.enabled=false",
+                        "spring.sql.init.mode=never",
                         "flowable.database-schema=tianji_process", "flowable.database-schema-update=false",
                         "flowable.async-executor-activate=true", "flowable.async-history-executor-activate=false",
                         "flowable.check-process-definitions=false", "flowable.cmmn.deploy-resources=false",
@@ -1177,7 +1177,7 @@ class ProcessServerPostgresTest {
         business.execute("CREATE SCHEMA cross_worker");
         business.execute("CREATE TABLE cross_worker.business_counter (tenant_id bigint PRIMARY KEY, value bigint NOT NULL)");
         business.update("INSERT INTO cross_worker.business_counter (tenant_id,value) VALUES (20,0)");
-        Flyway flyway = Flyway.configure().dataSource(bootstrapSource).schemas("cross_worker").defaultSchema("cross_worker")
+        TianjiSqlMigrationRunner flyway = TianjiSqlMigrationRunner.configure().dataSource(bootstrapSource).schemas("cross_worker").defaultSchema("cross_worker")
                 .table("tianji_worker_schema_history").baselineVersion("0").baselineOnMigrate(true)
                 .locations("classpath:db/tianji-worker").target("1").cleanDisabled(true).load();
         assertEquals(1, flyway.migrate().migrationsExecuted);
@@ -1265,7 +1265,7 @@ class ProcessServerPostgresTest {
             retryPoller.stop();
         }
 
-        Flyway externalSchema = Flyway.configure().dataSource(bootstrapSource).schemas("cross_worker").defaultSchema("cross_worker")
+        TianjiSqlMigrationRunner externalSchema = TianjiSqlMigrationRunner.configure().dataSource(bootstrapSource).schemas("cross_worker").defaultSchema("cross_worker")
                 .table("tianji_worker_schema_history").baselineVersion("0").baselineOnMigrate(true)
                 .locations("classpath:db/tianji-worker").target("2").cleanDisabled(true).load();
         assertEquals(1, externalSchema.migrate().migrationsExecuted);
@@ -2193,13 +2193,13 @@ class ProcessServerPostgresTest {
     static CaseDatabase formalCaseDatabase() {
         String url = explicitTestUrl(); var source = new DriverManagerDataSource(url); var jdbc = new JdbcTemplate(source); jdbc.setQueryTimeout(5);
         if (jdbc.queryForObject("SELECT count(*) FROM pg_namespace WHERE nspname=?", Integer.class, SCHEMA) != 0) throw new IllegalStateException("integration tests require a fresh database without the process schema");
-        var outbox = Flyway.configure().dataSource(source).schemas(SCHEMA).defaultSchema(SCHEMA)
+        var outbox = TianjiSqlMigrationRunner.configure().dataSource(source).schemas(SCHEMA).defaultSchema(SCHEMA)
                 .locations("classpath:db/transactional-outbox/postgresql").cleanDisabled(true).load(); outbox.migrate(); outbox.validate();
         String scoped = url + "?currentSchema=" + SCHEMA;
         try (var nativeSchema = context(Provisioner.class, scoped, System.getProperty("user.name"), "--flowable.database-schema-update=true", "--egon.cola.component.transactional-outbox.enabled=false")) {
             assertNotNull(nativeSchema.getBean(RepositoryService.class)); assertNotNull(nativeSchema.getBean(CmmnRepositoryService.class)); assertNotNull(nativeSchema.getBean(DmnRepositoryService.class));
         }
-        var platform = Flyway.configure().dataSource(source).schemas(SCHEMA).defaultSchema(SCHEMA).table("tianji_process_schema_history")
+        var platform = TianjiSqlMigrationRunner.configure().dataSource(source).schemas(SCHEMA).defaultSchema(SCHEMA).table("tianji_process_schema_history")
                 .baselineVersion("0").locations("classpath:db/tianji-process").target("8").cleanDisabled(true).load();
         platform.baseline(); assertEquals(8, platform.migrate().migrationsExecuted); platform.validate();
         String runtime = explicitRuntimeRole(jdbc);

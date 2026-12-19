@@ -1,6 +1,5 @@
 package top.egon.cola.platform.tianji.agent.infrastructure.persistence;
 
-import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -525,7 +524,7 @@ class ToolActionProfileIT {
             jdbc.setQueryTimeout(5);
             assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM pg_namespace WHERE nspname='tianji_agent'", Integer.class));
             assertEquals(version, jdbc.queryForObject("SELECT extversion FROM pg_extension WHERE extname='vector'", String.class));
-            var flyway = Flyway.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
+            var flyway = TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
                     .locations("classpath:db/tianji-agent").placeholders(Map.of("tianjiMemoryDimensions", "2"))
                     .target("17").cleanDisabled(true).load();
             assertEquals(17, flyway.migrate().migrationsExecuted);

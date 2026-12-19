@@ -1,7 +1,6 @@
 package top.egon.cola.platform.tianji.agent.infrastructure.persistence;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -240,8 +239,8 @@ class RuntimeCompatibilityIT {
         return value;
     }
 
-    private static Flyway flyway(DriverManagerDataSource source, String target) {
-        return Flyway.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
+    private static TianjiSqlMigrationRunner flyway(DriverManagerDataSource source, String target) {
+        return TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
                 .locations("classpath:db/tianji-agent").placeholders(Map.of("tianjiMemoryDimensions", "2"))
                 .target(target).cleanDisabled(true).load();
     }

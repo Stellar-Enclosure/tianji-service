@@ -1,7 +1,7 @@
 package top.egon.cola.platform.tianji.agent.infrastructure.memory;
 
 import jakarta.validation.Validation;
-import org.flywaydb.core.Flyway;
+import top.egon.cola.platform.tianji.agent.infrastructure.persistence.TianjiSqlMigrationRunner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -119,7 +119,7 @@ class MemoryHostAdapterTest {
         var privileged = new JdbcTemplate(admin);
         assertEquals(0, privileged.queryForObject("SELECT count(*) FROM pg_namespace WHERE nspname IN ('tianji_agent','egon_agent_memory')", Integer.class));
         assertEquals(version, privileged.queryForObject("SELECT extversion FROM pg_extension WHERE extname='vector'", String.class));
-        var flyway = Flyway.configure().dataSource(admin).schemas("tianji_agent").defaultSchema("tianji_agent")
+        var flyway = TianjiSqlMigrationRunner.configure().dataSource(admin).schemas("tianji_agent").defaultSchema("tianji_agent")
                 .locations("classpath:db/tianji-agent").target("18").placeholders(Map.of("tianjiMemoryDimensions", "2"))
                 .cleanDisabled(true).load();
         assertEquals(18, flyway.migrate().migrationsExecuted);

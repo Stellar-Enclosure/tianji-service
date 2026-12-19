@@ -86,7 +86,6 @@ public class TianjiAgentTerminalOutboxConfiguration {
                     || !environment.getProperty("egon.cola.component.transactional-outbox.enabled", Boolean.class, false)
                     || !"JDBC".equalsIgnoreCase(environment.getProperty("egon.cola.component.transactional-outbox.storage.type", ""))
                     || !properties.getStorage().isValidateSchema() || !"tianji_agent".equals(properties.getStorage().getJdbc().getSchema())
-                    || environment.getProperty("spring.flyway.enabled", Boolean.class, true)
                     || !"never".equalsIgnoreCase(environment.getProperty("spring.sql.init.mode", ""))
                     || !ledger.usesDataSource(source) || !ledger.hasTerminalPublisher(publisher)) {
                 throw new IllegalStateException("Agent terminal publication requires the matching ledger and pre-provisioned JDBC Outbox");

@@ -6,7 +6,6 @@ import com.google.adk.events.Event;
 import com.google.adk.models.LlmRequest;
 import com.google.adk.models.LlmResponse;
 import jakarta.validation.Validation;
-import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -965,8 +964,8 @@ class AgentCheckpointCapturePostgresTest {
         return dataSource;
     }
 
-    private static Flyway flyway(DriverManagerDataSource source, String version) {
-        return Flyway.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
+    private static TianjiSqlMigrationRunner flyway(DriverManagerDataSource source, String version) {
+        return TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
                 .locations("classpath:db/tianji-agent").placeholders(Map.of("tianjiMemoryDimensions", "2"))
                 .target(version).cleanDisabled(true).lockRetryCount(0).load();
     }

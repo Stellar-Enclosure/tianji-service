@@ -3,7 +3,7 @@ package top.egon.cola.platform.tianji.process.server.acceptance;
 import org.flowable.dmn.spring.SpringDmnEngineConfiguration;
 import org.flowable.spring.SpringProcessEngineConfiguration;
 import org.flowable.spring.boot.EngineConfigurationConfigurer;
-import org.flywaydb.core.Flyway;
+import top.egon.cola.platform.tianji.worker.TianjiSqlMigrationRunner;
 import org.junit.jupiter.api.Test;
 import org.mapstruct.factory.Mappers;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
@@ -303,7 +303,7 @@ class ProcessAgentFusionIT {
             requireRestrictedRole(owner, role);
             assertEquals(0, owner.queryForObject("SELECT count(*) FROM pg_namespace WHERE nspname=?", Integer.class, PS_SCHEMA));
             owner.execute("CREATE SCHEMA " + PS_SCHEMA);
-            var migration = Flyway.configure().dataSource(dataSource).schemas(PS_SCHEMA).defaultSchema(PS_SCHEMA)
+            var migration = TianjiSqlMigrationRunner.configure().dataSource(dataSource).schemas(PS_SCHEMA).defaultSchema(PS_SCHEMA)
                     .table("tianji_process_schema_history").createSchemas(false).baselineOnMigrate(false)
                     .locations("classpath:db/tianji-process").target("15").cleanDisabled(true).load();
             assertEquals(15, migration.migrate().migrationsExecuted);

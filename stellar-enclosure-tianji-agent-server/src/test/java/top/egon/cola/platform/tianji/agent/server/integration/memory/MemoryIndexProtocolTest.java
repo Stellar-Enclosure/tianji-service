@@ -1,7 +1,7 @@
 package top.egon.cola.platform.tianji.agent.server.integration.memory;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.flywaydb.core.Flyway;
+import top.egon.cola.platform.tianji.agent.infrastructure.persistence.TianjiSqlMigrationRunner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -59,7 +59,7 @@ class MemoryIndexProtocolTest {
         var owner = new DriverManagerDataSource(url);
         var admin = new JdbcTemplate(owner);
         assertNull(admin.queryForObject("SELECT to_regnamespace('tianji_agent')::text", String.class));
-        var migrations = Flyway.configure().dataSource(owner).schemas("tianji_agent").defaultSchema("tianji_agent")
+        var migrations = TianjiSqlMigrationRunner.configure().dataSource(owner).schemas("tianji_agent").defaultSchema("tianji_agent")
                 .table("tianji_agent_outbox_schema_history").locations("classpath:db/transactional-outbox/postgresql")
                 .cleanDisabled(true).load();
         assertEquals(1, migrations.migrate().migrationsExecuted);

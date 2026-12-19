@@ -3,7 +3,7 @@ package top.egon.cola.platform.tianji.process.server.acceptance;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
-import org.flywaydb.core.Flyway;
+import top.egon.cola.platform.tianji.worker.TianjiSqlMigrationRunner;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -473,12 +473,12 @@ class AgentTaskSnapshotIT {
                     WHERE e.extname='vector' AND n.nspname='public'
                     """, String.class));
             assertEquals(0, owner.queryForObject("SELECT count(*) FROM pg_namespace WHERE nspname=?", Integer.class, AS_SCHEMA));
-            var agent = Flyway.configure().dataSource(source).schemas(AS_SCHEMA).defaultSchema(AS_SCHEMA)
+            var agent = TianjiSqlMigrationRunner.configure().dataSource(source).schemas(AS_SCHEMA).defaultSchema(AS_SCHEMA)
                     .locations("classpath:db/tianji-agent").placeholders(Map.of("tianjiMemoryDimensions", "2"))
                     .target("17").cleanDisabled(true).load();
             assertEquals(17, agent.migrate().migrationsExecuted);
             agent.validate();
-            var outbox = Flyway.configure().dataSource(source).schemas(AS_SCHEMA).defaultSchema(AS_SCHEMA)
+            var outbox = TianjiSqlMigrationRunner.configure().dataSource(source).schemas(AS_SCHEMA).defaultSchema(AS_SCHEMA)
                     .table("tianji_agent_outbox_schema_history").baselineOnMigrate(true).baselineVersion("0")
                     .locations("classpath:db/transactional-outbox/postgresql").cleanDisabled(true).load();
             assertEquals(1, outbox.migrate().migrationsExecuted);

@@ -1,6 +1,6 @@
 package top.egon.cola.platform.tianji.process.server.worker;
 
-import org.flywaydb.core.Flyway;
+import top.egon.cola.platform.tianji.worker.TianjiSqlMigrationRunner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -44,7 +44,7 @@ class WorkerLeaseStorePostgresTest {
         if (jdbc.queryForObject("SELECT count(*) FROM pg_namespace WHERE nspname='tianji_process'", Integer.class) != 0) {
             throw new IllegalStateException("integration tests require a fresh database without the process schema");
         }
-        Flyway old = flyway(source, "3");
+        TianjiSqlMigrationRunner old = flyway(source, "3");
         assertEquals(3, old.migrate().migrationsExecuted);
         old.validate();
         List<Integer> checksums = jdbc.query("SELECT checksum FROM tianji_process.tianji_process_schema_history "
@@ -57,7 +57,7 @@ class WorkerLeaseStorePostgresTest {
         var verifier = new ProcessApiSchemaVerifier(source, "tianji_process");
         verifier.verify();
         assertThrows(IllegalStateException.class, verifier::verifyWorker);
-        Flyway next = flyway(source, "4");
+        TianjiSqlMigrationRunner next = flyway(source, "4");
         assertEquals(1, next.migrate().migrationsExecuted);
         next.validate();
         assertEquals(checksums, jdbc.query("SELECT checksum FROM tianji_process.tianji_process_schema_history "
@@ -215,8 +215,8 @@ class WorkerLeaseStorePostgresTest {
                 + "lease_expires_at=clock_timestamp()-interval '1 second' WHERE token_sha256=?", hash));
     }
 
-    private static Flyway flyway(DriverManagerDataSource source, String target) {
-        var config = Flyway.configure().dataSource(source).schemas("tianji_process").defaultSchema("tianji_process")
+    private static TianjiSqlMigrationRunner flyway(DriverManagerDataSource source, String target) {
+        var config = TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_process").defaultSchema("tianji_process")
                 .table("tianji_process_schema_history").locations("classpath:db/tianji-process").cleanDisabled(true);
         if (target != null) config.target(target);
         return config.load();

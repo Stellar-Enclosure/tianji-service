@@ -1,6 +1,6 @@
 package top.egon.cola.platform.tianji.process.server.event;
 
-import org.flywaydb.core.Flyway;
+import top.egon.cola.platform.tianji.worker.TianjiSqlMigrationRunner;
 import org.flowable.engine.RepositoryService;
 import org.flowable.engine.RuntimeService;
 import org.flowable.engine.TaskService;
@@ -988,11 +988,11 @@ class ProcessEventIntegrationTest {
                 """, Boolean.class, role)));
         assertEquals(0, owner.queryForObject("SELECT count(*) FROM pg_namespace WHERE nspname=?", Integer.class, SCHEMA));
         owner.execute("CREATE SCHEMA " + SCHEMA);
-        var process = Flyway.configure().dataSource(source).schemas(SCHEMA).defaultSchema(SCHEMA).createSchemas(false)
+        var process = TianjiSqlMigrationRunner.configure().dataSource(source).schemas(SCHEMA).defaultSchema(SCHEMA).createSchemas(false)
                 .table("tianji_process_schema_history").locations("classpath:db/tianji-process").target("15").cleanDisabled(true).load();
         assertEquals(15, process.migrate().migrationsExecuted);
         process.validate();
-        var outbox = Flyway.configure().dataSource(source).schemas(SCHEMA).defaultSchema(SCHEMA).createSchemas(false)
+        var outbox = TianjiSqlMigrationRunner.configure().dataSource(source).schemas(SCHEMA).defaultSchema(SCHEMA).createSchemas(false)
                 .locations("classpath:db/transactional-outbox/postgresql").baselineVersion("0").cleanDisabled(true).load();
         outbox.baseline();
         assertTrue(outbox.migrate().migrationsExecuted > 0);

@@ -99,7 +99,7 @@ public final class AutomationWorkerAcceptanceMain {
     private static final Set<String> POLLING_FIELDS = Set.of("enabled", "tenant-id", "concurrency", "poll-interval",
             "acknowledgement-reserve", "max-clock-skew", "acknowledgement-retry-delay", "acknowledgement-attempts", "shutdown-timeout");
     private static final Set<String> HOST_FIELDS = Set.of("spring.datasource.url", "spring.datasource.username",
-            "spring.datasource.password", "spring.flyway.enabled", "spring.sql.init.mode");
+            "spring.datasource.password", "spring.sql.init.mode");
     private static final JsonMapper JSON = JsonMapper.builder(JsonFactory.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
@@ -394,7 +394,6 @@ public final class AutomationWorkerAcceptanceMain {
         }
         if (!"true".equals(required(properties, FIXTURE + "run-authorized")) || !"WORKER".equals(required(properties, FIXTURE + "role"))
                 || !"true".equals(required(properties, POLLING + "enabled"))
-                || !"false".equals(properties.getProperty("spring.flyway.enabled", "false"))
                 || !"never".equals(properties.getProperty("spring.sql.init.mode", "never"))) throw unavailable("WORKER_FIXTURE_SETTINGS_INVALID");
         String runId = required(properties, FIXTURE + "run-id");
         String generation = required(properties, FIXTURE + "generation");

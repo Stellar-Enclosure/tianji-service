@@ -2,7 +2,7 @@ package top.egon.cola.platform.tianji.process.server.worker;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
-import org.flywaydb.core.Flyway;
+import top.egon.cola.platform.tianji.worker.TianjiSqlMigrationRunner;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -758,7 +758,7 @@ class AutomationWorkerRecoveryIT {
                 FROM pg_roles WHERE rolname=?
                 """, Boolean.class, role)));
         owner.execute("CREATE SCHEMA " + BUSINESS);
-        var flyway = Flyway.configure().dataSource(ownerSource).schemas(BUSINESS).defaultSchema(BUSINESS)
+        var flyway = TianjiSqlMigrationRunner.configure().dataSource(ownerSource).schemas(BUSINESS).defaultSchema(BUSINESS)
                 .table("tianji_worker_schema_history").createSchemas(false).baselineOnMigrate(false)
                 .locations("classpath:db/tianji-worker").target("3").cleanDisabled(true).load();
         assertEquals(3, flyway.migrate().migrationsExecuted);

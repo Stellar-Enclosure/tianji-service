@@ -184,7 +184,7 @@ class TianjiMemoryConfigurationTest {
                 .withPropertyValues("stellar.tianji.agent.memory.enabled=true", "stellar.tianji.agent.storage.enabled=true",
                         "egon.cola.component.agent-flow.enabled=true", "egon.cola.component.agent-flow.memory.mode=JDBC",
                         "egon.cola.component.agent-flow.memory.data-source-ref=dataSource", "egon.cola.component.agent-flow.memory.schema=egon_agent_memory",
-                        "egon.cola.component.transactional-outbox.enabled=true", "egon.cola.component.transactional-outbox.storage.type=JDBC", "spring.flyway.enabled=false", "spring.sql.init.mode=never",
+                        "egon.cola.component.transactional-outbox.enabled=true", "egon.cola.component.transactional-outbox.storage.type=JDBC", "spring.sql.init.mode=never",
                         "stellar.tianji.agent.memory.base-vector-dimensions=2", "stellar.tianji.agent.memory.expected-vector-version=0.8.0",
                         "stellar.tianji.agent.memory.model.key=personal", "stellar.tianji.agent.memory.model.version=1", "stellar.tianji.agent.memory.model.model-bean-name=embeddingBean",
                         "stellar.tianji.agent.memory.model.model-name=text-embedding-3-small", "stellar.tianji.agent.memory.model.dimensions=2", "stellar.tianji.agent.memory.model.window-tokens=8191",

@@ -1,6 +1,6 @@
 package top.egon.cola.platform.tianji.process.server;
 
-import org.flywaydb.core.Flyway;
+import top.egon.cola.platform.tianji.worker.TianjiSqlMigrationRunner;
 import org.flowable.dmn.spring.SpringDmnEngineConfiguration;
 import org.flowable.job.api.Job;
 import org.flowable.spring.SpringProcessEngineConfiguration;
@@ -1185,7 +1185,7 @@ public class AutomationControlFlowIT {
     }
 
     private static void migrate(DriverManagerDataSource source, String schema, String component, String target, int count) {
-        var flyway = Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema)
+        var flyway = TianjiSqlMigrationRunner.configure().dataSource(source).schemas(schema).defaultSchema(schema)
                 .table("tianji_" + component + "_schema_history").createSchemas(false).baselineOnMigrate(false)
                 .locations("classpath:db/tianji-" + component).target(target).cleanDisabled(true).load();
         assertEquals(count, flyway.migrate().migrationsExecuted);

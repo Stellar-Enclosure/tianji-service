@@ -61,7 +61,6 @@ public class ProcessStorageConfiguration {
             String outboxSchema = environment.getProperty(OUTBOX + "storage.jdbc.schema", "egon_outbox");
             if (!"false".equalsIgnoreCase(environment.getProperty("flowable.database-schema-update", ""))
                     || !"never".equalsIgnoreCase(environment.getProperty("spring.sql.init.mode", ""))
-                    || environment.getProperty("spring.flyway.enabled", Boolean.class, true)
                     || !environment.getProperty(OUTBOX + "enabled", Boolean.class, true)
                     || !"JDBC".equalsIgnoreCase(environment.getProperty(OUTBOX + "storage.type", ""))
                     || !environment.getProperty(OUTBOX + "storage.validate-schema", Boolean.class, true)

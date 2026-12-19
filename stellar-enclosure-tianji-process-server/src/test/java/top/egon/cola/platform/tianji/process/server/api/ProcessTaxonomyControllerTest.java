@@ -114,7 +114,6 @@ class ProcessTaxonomyControllerTest {
                         "flowable.database-schema-update=false",
                         "flowable.database-schema=tianji_process",
                         "spring.sql.init.mode=never",
-                        "spring.flyway.enabled=false",
                         "egon.cola.component.transactional-outbox.storage.type=JDBC",
                         "egon.cola.component.transactional-outbox.storage.jdbc.schema=tianji_process")
                 .run(context -> {

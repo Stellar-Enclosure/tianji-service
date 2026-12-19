@@ -1,6 +1,6 @@
 package top.egon.cola.platform.tianji.process.server;
 
-import org.flywaydb.core.Flyway;
+import top.egon.cola.platform.tianji.worker.TianjiSqlMigrationRunner;
 import org.flowable.cmmn.api.CmmnRepositoryService;
 import org.flowable.dmn.api.DmnRepositoryService;
 import org.flowable.engine.RepositoryService;
@@ -56,7 +56,7 @@ class PlatformActivationGovernedStartPostgresTest {
         var oldHistory = owner.queryForList("SELECT * FROM " + HISTORY + " ORDER BY installed_rank");
 
         // Platform already owns its marker-free history. Outbox has a distinct history in the same schema.
-        var outbox = Flyway.configure().dataSource(ownerSource).schemas(SCHEMA).defaultSchema(SCHEMA)
+        var outbox = TianjiSqlMigrationRunner.configure().dataSource(ownerSource).schemas(SCHEMA).defaultSchema(SCHEMA)
                 .locations("classpath:db/transactional-outbox/postgresql").createSchemas(false)
                 .baselineVersion("0").cleanDisabled(true).load();
         outbox.baseline();
@@ -127,8 +127,8 @@ class PlatformActivationGovernedStartPostgresTest {
                 + SCHEMA + ".tianji_platform_release_review FROM " + role);
     }
 
-    private static Flyway platform(DataSource source, String target) {
-        return Flyway.configure().dataSource(source).schemas(SCHEMA).defaultSchema(SCHEMA)
+    private static TianjiSqlMigrationRunner platform(DataSource source, String target) {
+        return TianjiSqlMigrationRunner.configure().dataSource(source).schemas(SCHEMA).defaultSchema(SCHEMA)
                 .table("tianji_process_schema_history").createSchemas(false).baselineOnMigrate(false)
                 .locations("classpath:db/tianji-process").target(target).cleanDisabled(true).load();
     }

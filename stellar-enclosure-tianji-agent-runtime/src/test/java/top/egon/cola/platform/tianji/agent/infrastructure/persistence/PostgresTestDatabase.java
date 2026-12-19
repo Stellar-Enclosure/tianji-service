@@ -1,6 +1,5 @@
 package top.egon.cola.platform.tianji.agent.infrastructure.persistence;
 
-import org.flywaydb.core.Flyway;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
@@ -28,7 +27,7 @@ final class PostgresTestDatabase {
         if (jdbc.queryForObject("SELECT count(*) FROM pg_namespace WHERE nspname = 'tianji_agent'", Integer.class) != 0) {
             throw new IllegalStateException("integration tests require a fresh database without a Tianji schema");
         }
-        Flyway flyway = Flyway.configure().dataSource(candidate).schemas("tianji_agent")
+        TianjiSqlMigrationRunner flyway = TianjiSqlMigrationRunner.configure().dataSource(candidate).schemas("tianji_agent")
                 .defaultSchema("tianji_agent").locations("classpath:db/tianji-agent").target("9")
                 .cleanDisabled(true).load();
         flyway.migrate();

@@ -3,7 +3,7 @@ package top.egon.cola.platform.tianji.agent.server.api;
 import com.google.adk.models.LlmRequest;
 import com.google.adk.models.LlmResponse;
 import jakarta.validation.Validation;
-import org.flywaydb.core.Flyway;
+import top.egon.cola.platform.tianji.agent.infrastructure.persistence.TianjiSqlMigrationRunner;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -116,7 +116,7 @@ class AgentRunHttpPostgresTest {
                 "SELECT count(*) FROM pg_namespace WHERE nspname = 'tianji_agent'", Integer.class) != 0) {
             throw new IllegalStateException("HTTP integration tests require an empty database");
         }
-        var flyway = Flyway.configure().dataSource(dataSource).schemas("tianji_agent")
+        var flyway = TianjiSqlMigrationRunner.configure().dataSource(dataSource).schemas("tianji_agent")
                 .defaultSchema("tianji_agent").locations("classpath:db/tianji-agent").target("9").cleanDisabled(true).load();
         flyway.migrate();
         flyway.validate();

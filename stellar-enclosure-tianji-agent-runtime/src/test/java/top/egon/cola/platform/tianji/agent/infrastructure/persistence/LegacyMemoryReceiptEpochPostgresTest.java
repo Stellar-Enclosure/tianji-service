@@ -1,6 +1,5 @@
 package top.egon.cola.platform.tianji.agent.infrastructure.persistence;
 
-import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -115,8 +114,8 @@ class LegacyMemoryReceiptEpochPostgresTest {
         runtimeVerifier.verifyRuntimeStorage();
     }
 
-    private static Flyway migrationTo(DataSource source, String target) {
-        return Flyway.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
+    private static TianjiSqlMigrationRunner migrationTo(DataSource source, String target) {
+        return TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
                 .locations("classpath:db/tianji-agent").placeholders(Map.of("tianjiMemoryDimensions", "2"))
                 .target(target).cleanDisabled(true).load();
     }

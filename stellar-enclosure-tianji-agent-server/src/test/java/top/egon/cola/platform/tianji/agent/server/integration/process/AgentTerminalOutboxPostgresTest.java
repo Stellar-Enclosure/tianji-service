@@ -1,7 +1,7 @@
 package top.egon.cola.platform.tianji.agent.server.integration.process;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.flywaydb.core.Flyway;
+import top.egon.cola.platform.tianji.agent.infrastructure.persistence.TianjiSqlMigrationRunner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -294,12 +294,12 @@ class AgentTerminalOutboxPostgresTest {
                 SELECT e.extversion FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace
                 WHERE e.extname='vector' AND n.nspname='public'
                 """, String.class));
-        var agent = Flyway.configure().dataSource(owner).schemas("tianji_agent").defaultSchema("tianji_agent")
+        var agent = TianjiSqlMigrationRunner.configure().dataSource(owner).schemas("tianji_agent").defaultSchema("tianji_agent")
                 .locations("classpath:db/tianji-agent").placeholders(Map.of("tianjiMemoryDimensions", "2"))
                 .target("17").cleanDisabled(true).load();
         assertEquals(17, agent.migrate().migrationsExecuted);
         agent.validate();
-        var component = Flyway.configure().dataSource(owner).schemas("tianji_agent").defaultSchema("tianji_agent")
+        var component = TianjiSqlMigrationRunner.configure().dataSource(owner).schemas("tianji_agent").defaultSchema("tianji_agent")
                 .table("tianji_agent_outbox_schema_history").baselineOnMigrate(true).baselineVersion("0")
                 .locations("classpath:db/transactional-outbox/postgresql").cleanDisabled(true).load();
         assertEquals(1, component.migrate().migrationsExecuted);
@@ -437,10 +437,10 @@ class AgentTerminalOutboxPostgresTest {
         var jdbc = new JdbcTemplate(source);
         var admin = new JdbcTemplate(databaseOwner);
         assertEquals(0, admin.queryForObject("SELECT count(*) FROM pg_namespace WHERE nspname='tianji_agent'", Integer.class));
-        var agent = Flyway.configure().dataSource(databaseOwner).schemas("tianji_agent").defaultSchema("tianji_agent")
+        var agent = TianjiSqlMigrationRunner.configure().dataSource(databaseOwner).schemas("tianji_agent").defaultSchema("tianji_agent")
                 .locations("classpath:db/tianji-agent").target("9").cleanDisabled(true).load();
         agent.migrate(); agent.validate();
-        var component = Flyway.configure().dataSource(databaseOwner).schemas("tianji_agent").defaultSchema("tianji_agent")
+        var component = TianjiSqlMigrationRunner.configure().dataSource(databaseOwner).schemas("tianji_agent").defaultSchema("tianji_agent")
                 .table("tianji_agent_outbox_schema_history").baselineOnMigrate(true).baselineVersion("0")
                 .locations("classpath:db/transactional-outbox/postgresql").cleanDisabled(true).load();
         assertEquals(1, component.migrate().migrationsExecuted); component.validate();

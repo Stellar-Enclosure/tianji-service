@@ -1,7 +1,7 @@
 package top.egon.cola.platform.tianji.agent.server;
 
 import javax.sql.DataSource;
-import org.flywaydb.core.Flyway;
+import top.egon.cola.platform.tianji.agent.infrastructure.persistence.TianjiSqlMigrationRunner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -22,7 +22,7 @@ class TianjiAgentStoragePostgresTest {
         var migrationSource = new DriverManagerDataSource(url);
         var jdbc = new JdbcTemplate(migrationSource);
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM pg_namespace WHERE nspname='tianji_agent'", Integer.class));
-        var flyway = Flyway.configure().dataSource(migrationSource).schemas("tianji_agent").defaultSchema("tianji_agent")
+        var flyway = TianjiSqlMigrationRunner.configure().dataSource(migrationSource).schemas("tianji_agent").defaultSchema("tianji_agent")
                 .locations("classpath:db/tianji-agent").target("9").cleanDisabled(true).load();
         flyway.migrate(); flyway.validate();
 
@@ -88,7 +88,7 @@ class TianjiAgentStoragePostgresTest {
     private static ApplicationContextRunner runner(String url) {
         return new ApplicationContextRunner().withUserConfiguration(TianjiAgentServerApplication.class)
                 .withPropertyValues("stellar.tianji.agent.storage.enabled=true", "spring.datasource.url=" + url,
-                        "spring.flyway.enabled=false", "spring.sql.init.mode=never",
+                        "spring.sql.init.mode=never",
                         "spring.autoconfigure.exclude=org.redisson.spring.starter.RedissonAutoConfigurationV4",
                         "egon.cola.component.id.enabled=false");
     }

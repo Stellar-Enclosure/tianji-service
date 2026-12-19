@@ -1,6 +1,6 @@
 package top.egon.cola.platform.tianji.process.server.bridge;
 
-import org.flywaydb.core.Flyway;
+import top.egon.cola.platform.tianji.worker.TianjiSqlMigrationRunner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -160,8 +160,8 @@ class AgentResultInboxPostgresTest {
 
     private record MigrationChecksum(String version, String script, Integer checksum) { }
 
-    private static Flyway flyway(DriverManagerDataSource source, String target) {
-        return Flyway.configure().dataSource(source).schemas("tianji_process").defaultSchema("tianji_process")
+    private static TianjiSqlMigrationRunner flyway(DriverManagerDataSource source, String target) {
+        return TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_process").defaultSchema("tianji_process")
                 .table("tianji_process_schema_history").locations("classpath:db/tianji-process").target(target).cleanDisabled(true).load();
     }
     private static final class InjectedFailure extends RuntimeException { }

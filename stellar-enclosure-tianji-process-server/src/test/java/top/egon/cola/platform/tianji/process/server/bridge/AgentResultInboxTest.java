@@ -4,7 +4,7 @@ import org.flowable.dmn.spring.SpringDmnEngineConfiguration;
 import org.flowable.engine.RepositoryService;
 import org.flowable.spring.SpringProcessEngineConfiguration;
 import org.flowable.spring.boot.EngineConfigurationConfigurer;
-import org.flywaydb.core.Flyway;
+import top.egon.cola.platform.tianji.worker.TianjiSqlMigrationRunner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -127,7 +127,7 @@ class AgentResultInboxTest {
         var source = new DriverManagerDataSource(url);
         var jdbc = new JdbcTemplate(source);
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM pg_namespace WHERE nspname=?", Integer.class, SCHEMA));
-        var flyway = Flyway.configure().dataSource(source).schemas(SCHEMA).defaultSchema(SCHEMA)
+        var flyway = TianjiSqlMigrationRunner.configure().dataSource(source).schemas(SCHEMA).defaultSchema(SCHEMA)
                 .table("tianji_process_schema_history").locations("classpath:db/tianji-process").target("6").cleanDisabled(true).load();
         assertEquals(6, flyway.migrate().migrationsExecuted);
         flyway.validate();
@@ -280,11 +280,11 @@ class AgentResultInboxTest {
         var jdbc = new JdbcTemplate(owner);
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM pg_namespace WHERE nspname=?", Integer.class, SCHEMA));
         jdbc.execute("CREATE SCHEMA " + SCHEMA);
-        var flow = Flyway.configure().dataSource(owner).schemas(SCHEMA).defaultSchema(SCHEMA).createSchemas(false)
+        var flow = TianjiSqlMigrationRunner.configure().dataSource(owner).schemas(SCHEMA).defaultSchema(SCHEMA).createSchemas(false)
                 .table("tianji_process_schema_history").locations("classpath:db/tianji-process").target("15").cleanDisabled(true).load();
         assertEquals(15, flow.migrate().migrationsExecuted);
         flow.validate();
-        var outbox = Flyway.configure().dataSource(owner).schemas(SCHEMA).defaultSchema(SCHEMA).createSchemas(false)
+        var outbox = TianjiSqlMigrationRunner.configure().dataSource(owner).schemas(SCHEMA).defaultSchema(SCHEMA).createSchemas(false)
                 .locations("classpath:db/transactional-outbox/postgresql").baselineVersion("0").cleanDisabled(true).load();
         outbox.baseline();
         assertTrue(outbox.migrate().migrationsExecuted > 0);

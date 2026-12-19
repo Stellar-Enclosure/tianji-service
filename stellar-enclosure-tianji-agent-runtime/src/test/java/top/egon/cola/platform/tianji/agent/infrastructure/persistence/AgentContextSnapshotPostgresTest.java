@@ -1,6 +1,5 @@
 package top.egon.cola.platform.tianji.agent.infrastructure.persistence;
 
-import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -49,12 +48,12 @@ class AgentContextSnapshotPostgresTest {
         if (!url.matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]{1,5}/tianji_it_[a-z0-9_]{1,40}")) throw new IllegalArgumentException("Context tests require an empty loopback tianji_it_ database");
         var source = new DriverManagerDataSource(url); var jdbc = new JdbcTemplate(source);
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM pg_namespace WHERE nspname='tianji_agent'", Integer.class));
-        var before = Flyway.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
+        var before = TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
                 .locations("classpath:db/tianji-agent").target("8").cleanDisabled(true).load();
         assertEquals(8, before.migrate().migrationsExecuted); before.validate();
         var checksums = jdbc.queryForList("SELECT version,checksum FROM tianji_agent.flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank");
         assertThrows(AgentLedgerException.class, () -> new AgentStorageVerifier(source).verifyContextSnapshots());
-        var after = Flyway.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
+        var after = TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
                 .locations("classpath:db/tianji-agent").target("9").cleanDisabled(true).load();
         assertEquals(1, after.migrate().migrationsExecuted); after.validate();
         assertEquals(checksums, jdbc.queryForList("SELECT version,checksum FROM tianji_agent.flyway_schema_history WHERE version IN ('1','2','3','4','5','6','7','8') ORDER BY installed_rank"));

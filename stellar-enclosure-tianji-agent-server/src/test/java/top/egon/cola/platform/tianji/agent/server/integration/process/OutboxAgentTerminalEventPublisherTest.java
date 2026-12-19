@@ -63,7 +63,7 @@ class OutboxAgentTerminalEventPublisherTest {
                     .withPropertyValues("stellar.tianji.agent.terminal-events.enabled=true",
                             "stellar.tianji.agent.terminal-events.producer-id=agent-east",
                             "stellar.tianji.agent.terminal-events.destinations.process-east=process-destination",
-                            "stellar.tianji.agent.storage.enabled=true", "spring.flyway.enabled=false", "spring.sql.init.mode=never",
+                            "stellar.tianji.agent.storage.enabled=true", "spring.sql.init.mode=never",
                             "egon.cola.component.transactional-outbox.enabled=true",
                             "egon.cola.component.transactional-outbox.storage.type=JDBC")
                     .run(context -> {

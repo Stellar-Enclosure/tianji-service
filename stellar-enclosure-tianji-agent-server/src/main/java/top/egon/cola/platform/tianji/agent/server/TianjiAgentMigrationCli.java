@@ -4,8 +4,8 @@ import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
-import org.flywaydb.core.Flyway;
 import org.springframework.core.env.StandardEnvironment;
+import top.egon.cola.platform.tianji.agent.infrastructure.persistence.TianjiSqlMigrationRunner;
 
 import java.util.Map;
 
@@ -28,19 +28,19 @@ public class TianjiAgentMigrationCli {
         config.setMaximumPoolSize(2);
         config.setMinimumIdle(0);
         try (var source = new HikariDataSource(config)) {
-            var agent = Flyway.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
+            var agent = TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
                     .createSchemas(false).locations("classpath:db/tianji-agent")
                     .placeholders(Map.of("tianjiMemoryDimensions", Integer.toString(dimensions)))
                     .cleanDisabled(true).load();
             agent.migrate();
             agent.validate();
-            var outbox = Flyway.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
+            var outbox = TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
                     .createSchemas(false).table("tianji_agent_outbox_schema_history")
                     .baselineOnMigrate(true).baselineVersion("0")
                     .locations("classpath:db/transactional-outbox/postgresql").cleanDisabled(true).load();
             outbox.migrate();
             outbox.validate();
-            var memory = Flyway.configure().dataSource(source).schemas("egon_agent_memory")
+            var memory = TianjiSqlMigrationRunner.configure().dataSource(source).schemas("egon_agent_memory")
                     .defaultSchema("egon_agent_memory").locations("classpath:db/egon-agent-memory")
                     .cleanDisabled(true).load();
             memory.migrate();

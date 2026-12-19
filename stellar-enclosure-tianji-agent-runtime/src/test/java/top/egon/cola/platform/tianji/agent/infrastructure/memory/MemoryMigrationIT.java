@@ -8,7 +8,7 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
-import org.flywaydb.core.Flyway;
+import top.egon.cola.platform.tianji.agent.infrastructure.persistence.TianjiSqlMigrationRunner;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -628,8 +628,8 @@ class MemoryMigrationIT {
         hash.update(bytes);
     }
 
-    private static Flyway flyway(DataSource source, String target) {
-        return Flyway.configure().dataSource(source).schemas(LEGACY).defaultSchema(LEGACY).locations("classpath:db/tianji-agent")
+    private static TianjiSqlMigrationRunner flyway(DataSource source, String target) {
+        return TianjiSqlMigrationRunner.configure().dataSource(source).schemas(LEGACY).defaultSchema(LEGACY).locations("classpath:db/tianji-agent")
                 .target(target).placeholders(Map.of("tianjiMemoryDimensions", "2")).cleanDisabled(true).load();
     }
 

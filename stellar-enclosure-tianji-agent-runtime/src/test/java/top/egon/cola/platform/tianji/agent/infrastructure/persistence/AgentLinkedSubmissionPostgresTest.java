@@ -20,7 +20,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.sql.DataSource;
-import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -382,8 +381,8 @@ class AgentLinkedSubmissionPostgresTest {
         return jdbc.query("SELECT version,checksum FROM tianji_agent.flyway_schema_history WHERE version IN ('1','2','3','4','5','6')",
                 rs -> { Map<String, Integer> values = new java.util.HashMap<>(); while (rs.next()) values.put(rs.getString(1), rs.getInt(2)); return values; });
     }
-    private static Flyway flyway(String target) {
-        var config = Flyway.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
+    private static TianjiSqlMigrationRunner flyway(String target) {
+        var config = TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
                 .locations("classpath:db/tianji-agent").target("9").cleanDisabled(true);
         if (target != null) config.target(target);
         return config.load();

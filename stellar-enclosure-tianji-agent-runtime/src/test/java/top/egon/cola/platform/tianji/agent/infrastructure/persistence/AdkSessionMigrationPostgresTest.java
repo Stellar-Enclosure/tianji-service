@@ -5,7 +5,6 @@ import com.google.adk.events.Event;
 import com.google.adk.events.EventActions;
 import com.google.genai.types.Content;
 import com.google.genai.types.Part;
-import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -37,7 +36,7 @@ class AdkSessionMigrationPostgresTest {
         if (jdbc.queryForObject("SELECT count(*) FROM pg_namespace WHERE nspname='tianji_agent'", Integer.class) != 0) {
             throw new IllegalStateException("migration test requires a fresh database without the Agent schema");
         }
-        Flyway old = Flyway.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
+        TianjiSqlMigrationRunner old = TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
                 .locations("classpath:db/tianji-agent").target("2").cleanDisabled(true).load();
         old.migrate();
         old.validate();
@@ -68,7 +67,7 @@ class AdkSessionMigrationPostgresTest {
                 VALUES (91, 'USER', 'alice', 'legacy-cancel', 'CANCEL', ?, 'legacy-run', clock_timestamp())
                 """, "c".repeat(64));
 
-        Flyway version3 = Flyway.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
+        TianjiSqlMigrationRunner version3 = TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
                 .locations("classpath:db/tianji-agent").target("3").cleanDisabled(true).load();
         assertEquals(1, version3.migrate().migrationsExecuted);
         Integer v3Checksum = jdbc.queryForObject("SELECT checksum FROM tianji_agent.flyway_schema_history WHERE version='3'", Integer.class);
@@ -101,15 +100,15 @@ class AdkSessionMigrationPostgresTest {
                 VALUES (91, 'USER', 'alice', 'tianji', 'legacy-session', 1, 'legacy-event', 1000, ?)
                 """, envelope.toString());
 
-        Flyway version4 = Flyway.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
+        TianjiSqlMigrationRunner version4 = TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
                 .locations("classpath:db/tianji-agent").target("4").cleanDisabled(true).load();
         assertEquals(1, version4.migrate().migrationsExecuted);
         Integer v4Checksum = jdbc.queryForObject("SELECT checksum FROM tianji_agent.flyway_schema_history WHERE version='4'", Integer.class);
-        Flyway version5 = Flyway.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
+        TianjiSqlMigrationRunner version5 = TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
                 .locations("classpath:db/tianji-agent").target("5").cleanDisabled(true).load();
         assertEquals(1, version5.migrate().migrationsExecuted);
         Integer v5Checksum = jdbc.queryForObject("SELECT checksum FROM tianji_agent.flyway_schema_history WHERE version='5'", Integer.class);
-        Flyway current = Flyway.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
+        TianjiSqlMigrationRunner current = TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
                 .locations("classpath:db/tianji-agent").target("6").cleanDisabled(true).load();
         assertEquals(1, current.migrate().migrationsExecuted);
         current.validate();

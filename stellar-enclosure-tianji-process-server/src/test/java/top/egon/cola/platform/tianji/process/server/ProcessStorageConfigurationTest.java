@@ -81,7 +81,7 @@ class ProcessStorageConfigurationTest {
                 .withBean(OutboxInfrastructure.class, () -> infrastructure)
                 .withBean(TransactionalOutboxProperties.class, () -> properties)
                 .withPropertyValues("flowable.database-schema-update=false", "flowable.database-schema=tianji_process",
-                        "spring.sql.init.mode=never", "spring.flyway.enabled=false",
+                        "spring.sql.init.mode=never",
                         "egon.cola.component.transactional-outbox.storage.type=JDBC",
                         "egon.cola.component.transactional-outbox.storage.jdbc.schema=tianji_process")
                 .run(context -> {
@@ -144,7 +144,6 @@ class ProcessStorageConfigurationTest {
         for (String[] override : new String[][] {
                 {"flowable.database-schema-update", "true"},
                 {"spring.sql.init.mode", "always"},
-                {"spring.flyway.enabled", "true"},
                 {"egon.cola.component.transactional-outbox.enabled", "false"},
                 {"egon.cola.component.transactional-outbox.storage.type", "MYBATIS_PLUS"},
                 {"egon.cola.component.transactional-outbox.storage.validate-schema", "false"},
@@ -543,7 +542,6 @@ class ProcessStorageConfigurationTest {
         return new MockEnvironment().withProperty("flowable.database-schema-update", "false")
                 .withProperty("flowable.database-schema", "tianji_process")
                 .withProperty("spring.sql.init.mode", "never")
-                .withProperty("spring.flyway.enabled", "false")
                 .withProperty("egon.cola.component.transactional-outbox.storage.type", "JDBC")
                 .withProperty("egon.cola.component.transactional-outbox.storage.jdbc.schema", "tianji_process");
     }

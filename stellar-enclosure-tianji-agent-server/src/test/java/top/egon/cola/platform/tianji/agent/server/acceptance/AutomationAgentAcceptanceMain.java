@@ -109,7 +109,7 @@ public final class AutomationAgentAcceptanceMain {
     private static final Set<String> BOOT_KEYS = Set.of("spring.main.web-application-type", "server.address", "server.port",
             "server.ssl.enabled", "server.ssl.key-store", "server.ssl.key-store-type", "server.ssl.key-store-password",
             "server.ssl.key-password", "server.ssl.key-alias", "spring.datasource.url", "spring.datasource.username",
-            "spring.datasource.password", "spring.datasource.hikari.schema", "spring.flyway.enabled", "spring.sql.init.mode",
+            "spring.datasource.password", "spring.datasource.hikari.schema", "spring.sql.init.mode",
             "spring.autoconfigure.exclude", "egon.cola.component.id.machine-id");
     private static final List<String> PRODUCT_PREFIXES = List.of("stellar.tianji.agent.",
             "egon.cola.component.agent-flow.", "egon.cola.component.agent-flow-registry.",
@@ -422,7 +422,6 @@ public final class AutomationAgentAcceptanceMain {
         requireSetting(input, "server.port", "0");
         requireSetting(input, "server.ssl.enabled", "true");
         requireSetting(input, "server.ssl.key-store-type", "PKCS12");
-        requireSetting(input, "spring.flyway.enabled", "false");
         requireSetting(input, "spring.sql.init.mode", "never");
         requireSetting(input, "spring.datasource.hikari.schema", "tianji_agent");
         for (String feature : List.of("storage", "api", "runtime", "runtime-v2", "dispatch", "reconciliation", "execution-grants",

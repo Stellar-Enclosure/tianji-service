@@ -16,7 +16,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -268,8 +267,8 @@ class NonTransactionalWorkerPostgresTest {
         }
     }
 
-    private static Flyway flyway(DriverManagerDataSource source, String target) {
-        var config = Flyway.configure().dataSource(source).schemas("business").defaultSchema("business")
+    private static TianjiSqlMigrationRunner flyway(DriverManagerDataSource source, String target) {
+        var config = TianjiSqlMigrationRunner.configure().dataSource(source).schemas("business").defaultSchema("business")
                 .table("tianji_worker_schema_history").baselineVersion("0").baselineOnMigrate(true)
                 .locations("classpath:db/tianji-worker").cleanDisabled(true);
         if (target != null) config.target(target);

@@ -4,13 +4,13 @@ import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
-import org.flywaydb.core.Flyway;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.StandardEnvironment;
+import top.egon.cola.platform.tianji.worker.TianjiSqlMigrationRunner;
 
 /** Runs native Flowable provisioning and the packaged platform histories without starting an API. */
 @Slf4j
@@ -28,12 +28,12 @@ public class TianjiProcessMigrationCli {
         config.setMinimumIdle(0);
         try (var source = new HikariDataSource(config)) {
             // Native platform SQL has no Flowable-table dependency and must own a V1-first history.
-            var platform = Flyway.configure().dataSource(source).schemas("tianji_process").defaultSchema("tianji_process")
+            var platform = TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_process").defaultSchema("tianji_process")
                     .createSchemas(false).table("tianji_process_schema_history")
                     .baselineOnMigrate(false).locations("classpath:db/tianji-process").cleanDisabled(true).load();
             platform.migrate();
             platform.validate();
-            var outbox = Flyway.configure().dataSource(source).schemas("tianji_process").defaultSchema("tianji_process")
+            var outbox = TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_process").defaultSchema("tianji_process")
                     .createSchemas(false).baselineOnMigrate(true).baselineVersion("0")
                     .locations("classpath:db/transactional-outbox/postgresql")
                     .cleanDisabled(true).load();
@@ -47,7 +47,6 @@ public class TianjiProcessMigrationCli {
                         "--spring.datasource.hikari.connection-init-sql=SET ROLE tianji_owner; SET search_path TO tianji_process, public",
                         "--spring.datasource.hikari.maximum-pool-size=2",
                         "--spring.datasource.hikari.minimum-idle=0",
-                        "--spring.flyway.enabled=false",
                         "--flowable.database-schema=tianji_process",
                         "--flowable.database-schema-update=true",
                         "--flowable.async-executor-activate=false",
@@ -64,7 +63,7 @@ public class TianjiProcessMigrationCli {
             log.info("Native Flowable migration completed");
         }
         try (var source = new HikariDataSource(config)) {
-            var worker = Flyway.configure().dataSource(source).schemas("tianji_process").defaultSchema("tianji_process")
+            var worker = TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_process").defaultSchema("tianji_process")
                     .createSchemas(false).table("tianji_worker_schema_history")
                     .baselineOnMigrate(true).baselineVersion("0")
                     .locations("classpath:db/tianji-worker").cleanDisabled(true).load();

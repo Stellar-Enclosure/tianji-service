@@ -18,7 +18,6 @@ import com.google.genai.types.Part;
 import io.reactivex.rxjava3.core.Flowable;
 import io.reactivex.rxjava3.core.Maybe;
 import io.reactivex.rxjava3.processors.PublishProcessor;
-import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -523,8 +522,8 @@ class AdkDurableResumeBoundaryPostgresTest {
         return source;
     }
 
-    private static Flyway probeFlyway(DriverManagerDataSource candidate) {
-        return Flyway.configure().dataSource(candidate).schemas("tianji_agent")
+    private static TianjiSqlMigrationRunner probeFlyway(DriverManagerDataSource candidate) {
+        return TianjiSqlMigrationRunner.configure().dataSource(candidate).schemas("tianji_agent")
                 .defaultSchema("tianji_agent").locations("classpath:db/tianji-agent").target("9")
                 .cleanDisabled(true).lockRetryCount(0).load();
     }

@@ -9,8 +9,6 @@ spring:
   sql:
     init:
       mode: never
-  flyway:
-    enabled: false
 
 flowable:
   database-schema: tianji_process

@@ -1,6 +1,5 @@
 package top.egon.cola.platform.tianji.worker;
 
-import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -50,7 +49,7 @@ class JdbcWorkerExecutionStorePostgresTest {
         bootstrap.update("INSERT INTO business.test_counter (tenant_id,value) VALUES (20,0),(21,0)");
         var absent = new WorkerExecutionSchemaVerifier(bootstrapSource, "business");
         assertThrows(IllegalStateException.class, absent::verify);
-        Flyway migrations = Flyway.configure().dataSource(bootstrapSource).schemas("business").defaultSchema("business")
+        TianjiSqlMigrationRunner migrations = TianjiSqlMigrationRunner.configure().dataSource(bootstrapSource).schemas("business").defaultSchema("business")
                 .table("tianji_worker_schema_history").baselineVersion("0").baselineOnMigrate(true)
                 .locations("classpath:db/tianji-worker").target("1").cleanDisabled(true).load();
         assertEquals(1, migrations.migrate().migrationsExecuted);

@@ -60,7 +60,6 @@ public class TianjiMemoryConfiguration {
                     || !environment.getProperty("stellar.tianji.agent.storage.enabled", Boolean.class, false)
                     || !environment.getProperty("egon.cola.component.transactional-outbox.enabled", Boolean.class, false)
                     || !"JDBC".equalsIgnoreCase(environment.getProperty("egon.cola.component.transactional-outbox.storage.type", ""))
-                    || environment.getProperty("spring.flyway.enabled", Boolean.class, true)
                     || !"never".equalsIgnoreCase(environment.getProperty("spring.sql.init.mode", ""))) throw invalid();
         };
     }

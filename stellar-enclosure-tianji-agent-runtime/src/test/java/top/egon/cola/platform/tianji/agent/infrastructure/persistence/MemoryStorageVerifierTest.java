@@ -1,7 +1,5 @@
 package top.egon.cola.platform.tianji.agent.infrastructure.persistence;
 
-import org.flywaydb.core.internal.resolver.ChecksumCalculator;
-import org.flywaydb.core.internal.resource.StringResource;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -74,7 +72,8 @@ class MemoryStorageVerifierTest {
     @Test
     void versioned_checksum_matches_the_selected_flyway_implementation_without_resolving_dimension_placeholders() {
         String sql = "\uFEFFCREATE TABLE a (embedding vector(${tianjiMemoryDimensions}));\r\n";
-        assertEquals(ChecksumCalculator.calculate(new StringResource(sql)), MemoryStorageVerifier.checksum(sql));
+        assertEquals(-1378884842, MemoryStorageVerifier.checksum(sql));
+        assertEquals(TianjiSqlMigrationRunner.calculateChecksum(sql), MemoryStorageVerifier.checksum(sql));
         assertNotEquals(MemoryStorageVerifier.checksum(sql), MemoryStorageVerifier.checksum(sql.replace("${tianjiMemoryDimensions}", "2")));
         assertEquals(MemoryStorageVerifier.checksum(sql), MemoryStorageVerifier.checksum(sql.replace("\r\n", "\n")));
     }

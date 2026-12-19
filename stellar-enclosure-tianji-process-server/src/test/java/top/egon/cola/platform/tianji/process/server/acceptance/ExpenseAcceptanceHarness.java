@@ -67,7 +67,7 @@ final class ExpenseAcceptanceHarness implements AutoCloseable {
     private static final Pattern CONFIG_KEY = Pattern.compile("[A-Za-z0-9_.\\[\\]-]{1,256}");
     private static final Set<String> CONFIG_PREFIXES = Set.of("stellar.tianji.", "egon.cola.", "flowable.", "management.otlp.",
             "management.tracing.", "server.ssl.", "spring.datasource.", "spring.security.oauth2.");
-    private static final Set<String> CONFIG_KEYS = Set.of("server.address", "server.port", "spring.flyway.enabled",
+    private static final Set<String> CONFIG_KEYS = Set.of("server.address", "server.port",
             "spring.sql.init.mode", "spring.main.banner-mode");
     private static final Set<WitnessKind> BASE_WITNESSES = EnumSet.range(WitnessKind.START_COMMAND, WitnessKind.ORIGINAL_RECEIPT);
     private static final Set<WitnessKind> RECOVERY_WITNESSES = EnumSet.range(WitnessKind.WORKER_REACQUIRED, WitnessKind.PROCESS_WAIT_RETAINED);
@@ -440,7 +440,6 @@ final class ExpenseAcceptanceHarness implements AutoCloseable {
                 || !Integer.toString(endpoint.getPort()).equals(values.getProperty("server.port"))
                 || !"true".equals(values.getProperty("server.ssl.enabled"))
                 || !absolute(keyStore).toUri().toASCIIString().equals(values.getProperty("server.ssl.key-store"))
-                || !"false".equals(values.getProperty("spring.flyway.enabled"))
                 || !"never".equals(values.getProperty("spring.sql.init.mode"))
                 || !store.jdbcUrl().equals(values.getProperty("spring.datasource.url"))
                 || !store.runtimeRole().equals(values.getProperty("spring.datasource.username"))) throw invalid();

@@ -1,6 +1,6 @@
 package top.egon.cola.platform.tianji.process.server;
 
-import org.flywaydb.core.Flyway;
+import top.egon.cola.platform.tianji.worker.TianjiSqlMigrationRunner;
 import org.flowable.cmmn.api.CmmnRepositoryService;
 import org.flowable.dmn.api.DmnRepositoryService;
 import org.flowable.engine.ProcessEngine;
@@ -490,8 +490,8 @@ class AutomationProcessSchemaPostgresTest {
         return source;
     }
 
-    private static Flyway process(DriverManagerDataSource source, String target) {
-        return Flyway.configure().dataSource(source).schemas(SCHEMA).defaultSchema(SCHEMA)
+    private static TianjiSqlMigrationRunner process(DriverManagerDataSource source, String target) {
+        return TianjiSqlMigrationRunner.configure().dataSource(source).schemas(SCHEMA).defaultSchema(SCHEMA)
                 .table("tianji_process_schema_history").createSchemas(false).baselineOnMigrate(false)
                 .locations("classpath:db/tianji-process").target(target).cleanDisabled(true).load();
     }

@@ -5,7 +5,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
-import org.flywaydb.core.Flyway;
+import top.egon.cola.platform.tianji.worker.TianjiSqlMigrationRunner;
 import org.flowable.dmn.spring.SpringDmnEngineConfiguration;
 import org.flowable.engine.ProcessEngine;
 import org.flowable.spring.SpringProcessEngineConfiguration;
@@ -140,14 +140,14 @@ class ProcessMigrationPreflightPostgresTest {
             throw new IllegalStateException("integration tests require a fresh database without the process schema");
         }
         jdbc.execute("CREATE SCHEMA " + SCHEMA);
-        var platform = Flyway.configure().dataSource(source).schemas(SCHEMA).defaultSchema(SCHEMA)
+        var platform = TianjiSqlMigrationRunner.configure().dataSource(source).schemas(SCHEMA).defaultSchema(SCHEMA)
                 .table("tianji_process_schema_history").createSchemas(false).baselineOnMigrate(false).locations("classpath:db/tianji-process")
                 .target("10").cleanDisabled(true).load();
         assertEquals(10, platform.migrate().migrationsExecuted);
         platform.validate();
         assertEquals(List.of("1", "2", "3", "4", "5", "6", "7", "8", "9", "10"), jdbc.queryForList(
                 "SELECT version FROM " + SCHEMA + ".tianji_process_schema_history ORDER BY installed_rank", String.class));
-        var outbox = Flyway.configure().dataSource(source).schemas(SCHEMA).defaultSchema(SCHEMA)
+        var outbox = TianjiSqlMigrationRunner.configure().dataSource(source).schemas(SCHEMA).defaultSchema(SCHEMA)
                 .baselineOnMigrate(true).baselineVersion("0").locations("classpath:db/transactional-outbox/postgresql")
                 .cleanDisabled(true).load();
         outbox.migrate();

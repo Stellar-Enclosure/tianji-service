@@ -3,7 +3,7 @@ package top.egon.cola.platform.tianji.agent.infrastructure.memory;
 import com.google.adk.models.LlmRequest;
 import com.google.adk.models.LlmResponse;
 import jakarta.validation.Validation;
-import org.flywaydb.core.Flyway;
+import top.egon.cola.platform.tianji.agent.infrastructure.persistence.TianjiSqlMigrationRunner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -175,10 +175,10 @@ class MemoryPostgresTest {
         var source = new DriverManagerDataSource(url); var jdbc = new JdbcTemplate(source);
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM pg_namespace WHERE nspname='tianji_agent'", Integer.class));
         assertEquals(version, jdbc.queryForObject("SELECT extversion FROM pg_extension WHERE extname='vector'", String.class));
-        var old = Flyway.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent").locations("classpath:db/tianji-agent").target("9").cleanDisabled(true).load();
+        var old = TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent").locations("classpath:db/tianji-agent").target("9").cleanDisabled(true).load();
         assertEquals(9, old.migrate().migrationsExecuted); old.validate();
         var before = jdbc.queryForList("SELECT version,checksum FROM tianji_agent.flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank");
-        var migration = Flyway.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent").locations("classpath:db/tianji-agent")
+        var migration = TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent").locations("classpath:db/tianji-agent")
                 .target("10").placeholders(Map.of("tianjiMemoryDimensions", "2")).cleanDisabled(true).load();
         assertEquals(1, migration.migrate().migrationsExecuted); migration.validate();
         assertEquals(before, jdbc.queryForList("SELECT version,checksum FROM tianji_agent.flyway_schema_history WHERE version IN ('1','2','3','4','5','6','7','8','9') ORDER BY installed_rank"));
@@ -674,7 +674,7 @@ class MemoryPostgresTest {
     private static void serviceGrantCorrection(AgentLedgerService ledger, DriverManagerDataSource source, JdbcTemplate jdbc) {
         var store = new MemoryReadGrantStore(source, ledger); assertThrows(AgentLedgerException.class, store::requireServiceStorage);
         var before = jdbc.queryForList("SELECT version,checksum FROM tianji_agent.flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank");
-        var correction = Flyway.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent").locations("classpath:db/tianji-agent")
+        var correction = TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent").locations("classpath:db/tianji-agent")
                 .target("11").placeholders(Map.of("tianjiMemoryDimensions", "2")).cleanDisabled(true).load();
         assertEquals(1, correction.migrate().migrationsExecuted); correction.validate();
         assertEquals(before, jdbc.queryForList("SELECT version,checksum FROM tianji_agent.flyway_schema_history WHERE version<>'11' AND version IS NOT NULL ORDER BY installed_rank"));
@@ -693,7 +693,7 @@ class MemoryPostgresTest {
 
     private static void preferenceIntents(AgentLedgerService ledger, DriverManagerDataSource source, PostgresMemoryService memory, JdbcTemplate jdbc) throws Exception {
         var history = jdbc.queryForList("SELECT version,checksum FROM tianji_agent.flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank");
-        var migration = Flyway.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent").locations("classpath:db/tianji-agent").target("12")
+        var migration = TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent").locations("classpath:db/tianji-agent").target("12")
                 .placeholders(Map.of("tianjiMemoryDimensions", "2")).cleanDisabled(true).load();
         assertEquals(1, migration.migrate().migrationsExecuted); migration.validate();
         assertEquals(history, jdbc.queryForList("SELECT version,checksum FROM tianji_agent.flyway_schema_history WHERE version<>'12' AND version IS NOT NULL ORDER BY installed_rank"));

@@ -7,8 +7,6 @@ spring:
       - top.egon.cola.component.rpc.tianshu.autoconfigure.DdcRpcAutoConfiguration
   main:
     web-application-type: ${SPRING_MAIN_WEB_APPLICATION_TYPE:none}
-  flyway:
-    enabled: false
   sql:
     init:
       mode: never

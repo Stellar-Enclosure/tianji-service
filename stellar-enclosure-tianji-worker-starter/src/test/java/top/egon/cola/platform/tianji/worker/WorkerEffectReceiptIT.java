@@ -1,6 +1,5 @@
 package top.egon.cola.platform.tianji.worker;
 
-import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -281,8 +280,8 @@ class WorkerEffectReceiptIT {
         }
     }
 
-    private static Flyway flyway(DriverManagerDataSource source, String target) {
-        return Flyway.configure().dataSource(source).schemas("business").defaultSchema("business")
+    private static TianjiSqlMigrationRunner flyway(DriverManagerDataSource source, String target) {
+        return TianjiSqlMigrationRunner.configure().dataSource(source).schemas("business").defaultSchema("business")
                 .table("tianji_worker_schema_history").createSchemas(false).target(target)
                 .locations("classpath:db/tianji-worker").cleanDisabled(true).load();
     }

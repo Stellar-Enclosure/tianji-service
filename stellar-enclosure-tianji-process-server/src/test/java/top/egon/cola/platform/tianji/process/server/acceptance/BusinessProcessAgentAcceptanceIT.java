@@ -1437,7 +1437,6 @@ class BusinessProcessAgentAcceptanceIT {
             put(config, "server.ssl.key-store", Path.of(keyStore).toUri().toASCIIString());
             put(config, "server.ssl.key-store-type", "PKCS12");
             put(config, "server.ssl.key-store-password", new String(password));
-            put(config, "spring.flyway.enabled", "false");
             put(config, "spring.sql.init.mode", "never");
             put(config, "spring.datasource.url", store.jdbcUrl());
             put(config, "spring.datasource.username", store.runtimeRole());

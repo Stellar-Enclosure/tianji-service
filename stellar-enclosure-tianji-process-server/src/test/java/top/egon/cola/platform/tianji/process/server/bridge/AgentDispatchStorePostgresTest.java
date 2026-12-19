@@ -1,6 +1,6 @@
 package top.egon.cola.platform.tianji.process.server.bridge;
 
-import org.flywaydb.core.Flyway;
+import top.egon.cola.platform.tianji.worker.TianjiSqlMigrationRunner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -39,7 +39,7 @@ class AgentDispatchStorePostgresTest {
         if (jdbc.queryForObject("SELECT count(*) FROM pg_namespace WHERE nspname='tianji_process'", Integer.class) != 0) {
             throw new IllegalStateException("integration test refuses an existing Process schema");
         }
-        Flyway old = flyway(source, "4");
+        TianjiSqlMigrationRunner old = flyway(source, "4");
         assertEquals(4, old.migrate().migrationsExecuted);
         List<Integer> checksums = jdbc.query("SELECT checksum FROM tianji_process.tianji_process_schema_history ORDER BY installed_rank",
                 (rs, row) -> rs.getInt(1));
@@ -131,8 +131,8 @@ class AgentDispatchStorePostgresTest {
         verifier.verifyAgentDispatch();
     }
 
-    private static Flyway flyway(DriverManagerDataSource source, String target) {
-        return Flyway.configure().dataSource(source).schemas("tianji_process").defaultSchema("tianji_process")
+    private static TianjiSqlMigrationRunner flyway(DriverManagerDataSource source, String target) {
+        return TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_process").defaultSchema("tianji_process")
                 .table("tianji_process_schema_history").locations("classpath:db/tianji-process").target(target).cleanDisabled(true).load();
     }
     private static final class InjectedFailure extends RuntimeException { }

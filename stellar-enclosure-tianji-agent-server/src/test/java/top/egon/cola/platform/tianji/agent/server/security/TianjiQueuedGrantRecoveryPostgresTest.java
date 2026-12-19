@@ -1,7 +1,7 @@
 package top.egon.cola.platform.tianji.agent.server.security;
 
 import jakarta.validation.Validation;
-import org.flywaydb.core.Flyway;
+import top.egon.cola.platform.tianji.agent.infrastructure.persistence.TianjiSqlMigrationRunner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -356,8 +356,8 @@ class TianjiQueuedGrantRecoveryPostgresTest {
         return source;
     }
 
-    private static Flyway flyway(DriverManagerDataSource source) {
-        return Flyway.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
+    private static TianjiSqlMigrationRunner flyway(DriverManagerDataSource source) {
+        return TianjiSqlMigrationRunner.configure().dataSource(source).schemas("tianji_agent").defaultSchema("tianji_agent")
                 .locations("classpath:db/tianji-agent").target("9").cleanDisabled(true).lockRetryCount(0).load();
     }
 }

@@ -1,6 +1,6 @@
 package top.egon.cola.platform.tianji.process.server.task;
 
-import org.flywaydb.core.Flyway;
+import top.egon.cola.platform.tianji.worker.TianjiSqlMigrationRunner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -113,7 +113,7 @@ class HumanTaskReceiptPostgresTest {
                 "finance", HASH, null, "approval-" + HASH, false, now);
         return new Entry(context.actor(), HASH, receipt, origin, HASH, "definition", "50", 2, 3, context.userKey(), null);
     }
-    private static Flyway flyway(DataSource source, String target) { return Flyway.configure().dataSource(source).schemas(SCHEMA).defaultSchema(SCHEMA).table("tianji_process_schema_history").baselineVersion("0").locations("classpath:db/tianji-process").target(target).cleanDisabled(true).load(); }
+    private static TianjiSqlMigrationRunner flyway(DataSource source, String target) { return TianjiSqlMigrationRunner.configure().dataSource(source).schemas(SCHEMA).defaultSchema(SCHEMA).table("tianji_process_schema_history").baselineVersion("0").locations("classpath:db/tianji-process").target(target).cleanDisabled(true).load(); }
     private static Instant now(JdbcTemplate jdbc) { return jdbc.queryForObject("SELECT clock_timestamp()", Timestamp.class).toInstant(); }
     private static final class InjectedFailure extends RuntimeException { }
 }

@@ -668,7 +668,6 @@ public final class AutomationProcessAcceptanceMain {
                 || !"127.0.0.1".equals(required(options, "server.address")) || !"0".equals(required(options, "server.port"))
                 || !"true".equals(required(options, "server.ssl.enabled"))
                 || !"false".equals(required(options, "flowable.database-schema-update"))
-                || !"false".equals(required(options, "spring.flyway.enabled"))
                 || !"never".equals(required(options, "spring.sql.init.mode"))) throw unavailable("PRODUCT_CONFIG");
         requirePrivateFile(root, Path.of(URI.create(required(options, "server.ssl.key-store"))), 4 * 1024 * 1024);
         for (String feature : List.of("api.enabled", "automation.enabled", "events.enabled", "events.admission-enabled",
