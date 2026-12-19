@@ -4,6 +4,7 @@ import org.springframework.lang.Nullable;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianshuSiCatalogHttpClient.ResolvedSiAgentVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianshuSiCatalogHttpClient.ResolvedSiMcpServerVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianshuSiCatalogHttpClient.SiAgentSummaryVO;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeContext;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -135,7 +136,10 @@ public final class TianjiDelegationExecutionContext {
             String agentKey,
             @Nullable Long requestedVersion,
             TianshuSiCatalogHttpClient client) {
-        String cacheKey = tenantId + ":" + agentKey.trim() + ":" + (requestedVersion == null ? "active" : requestedVersion);
+        Long uid = TianquanDataScopeContext.currentUserId();
+        String userKey = uid == null ? "anon" : uid.toString();
+        String cacheKey = tenantId + ":" + userKey + ":" + agentKey.trim() + ":"
+                + (requestedVersion == null ? "active" : requestedVersion);
         ResolvedSiAgentVO cached = shared.pinnedAgents.get(cacheKey);
         if (cached != null) {
             return Optional.of(cached);
@@ -149,7 +153,9 @@ public final class TianjiDelegationExecutionContext {
             long tenantId,
             String serverKey,
             TianshuSiCatalogHttpClient client) {
-        String cacheKey = tenantId + ":" + serverKey.trim();
+        Long uid = TianquanDataScopeContext.currentUserId();
+        String userKey = uid == null ? "anon" : uid.toString();
+        String cacheKey = tenantId + ":" + userKey + ":" + serverKey.trim();
         ResolvedSiMcpServerVO cached = shared.pinnedMcpServers.get(cacheKey);
         if (cached != null) {
             return Optional.of(cached);

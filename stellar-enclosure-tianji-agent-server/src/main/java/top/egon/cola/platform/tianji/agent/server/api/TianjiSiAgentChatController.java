@@ -10,6 +10,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -22,9 +24,13 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
 import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiAgentObjectStorageService.AttachmentViewVO;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiAgentObjectStorageService.DownloadedAssetVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiSiAgentChatRepository.ChatSessionDetailVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiSiAgentChatRepository.ChatSessionSummaryVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiSiAgentChatService;
@@ -201,5 +207,99 @@ public class TianjiSiAgentChatController {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(result);
+    }
+
+    @Operation(operationId = "tianji.agent.chat.uploadAttachment", summary = "Upload a multimodal attachment to an owned chat session")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @PermissionResource(key = TianjiAgentPermissions.CHAT_ATTACHMENT_UPLOAD_API, type = ResourceType.API,
+            labelPage = "tianji.permissions", labelKey = "api.agent.chatAttachmentUpload",
+            allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
+            oauthScopes = TianjiAgentPermissions.START_SCOPE)
+    @RequiresPermissions(codes = TianjiAgentPermissions.START)
+    @TianquanDataScope(menu = "portal.page.agent", fallbackMenus = {"tianji.page.runs", "tianji.page.dashboard"}, mode = TianquanDataScope.Mode.WRITE)
+    @PostMapping(path = "/{chatId}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<AttachmentViewVO> uploadAttachment(
+            @PathVariable("chatId") @NotBlank @Size(max = 128) String chatId,
+            @RequestPart("file") MultipartFile file) throws IOException {
+        var actor = access.require(TianjiAgentPermissions.CHAT_ATTACHMENT_UPLOAD_API).actor();
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("file is required");
+        }
+        String fileName = file.getOriginalFilename() == null ? "attachment.bin" : file.getOriginalFilename();
+        AttachmentViewVO uploaded = chatService.uploadAttachment(
+                actor, chatId, fileName, file.getContentType(), file.getBytes());
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .cacheControl(CacheControl.noStore())
+                .body(uploaded);
+    }
+
+    @Operation(operationId = "tianji.agent.chat.downloadAttachment", summary = "Download an owned chat session attachment")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @PermissionResource(key = TianjiAgentPermissions.CHAT_ATTACHMENT_READ_API, type = ResourceType.API,
+            labelPage = "tianji.permissions", labelKey = "api.agent.chatAttachmentRead",
+            allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
+            oauthScopes = TianjiAgentPermissions.READ_SCOPE)
+    @RequiresPermissions(codes = TianjiAgentPermissions.READ)
+    @GetMapping(path = "/{chatId}/attachments/{attachmentId}/content", produces = MediaType.APPLICATION_OCTET_STREAM_VALUE)
+    public ResponseEntity<byte[]> downloadAttachment(
+            @PathVariable("chatId") @NotBlank @Size(max = 128) String chatId,
+            @PathVariable("attachmentId") @NotBlank @Size(max = 128) String attachmentId) {
+        var actor = access.require(TianjiAgentPermissions.CHAT_ATTACHMENT_READ_API).actor();
+        DownloadedAssetVO asset = chatService.downloadAttachment(actor, chatId, attachmentId);
+        return buildBinaryDownloadResponse(asset);
+    }
+
+    @Operation(operationId = "tianji.agent.chat.deleteAttachment", summary = "Delete an owned chat session attachment")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @PermissionResource(key = TianjiAgentPermissions.CHAT_ATTACHMENT_DELETE_API, type = ResourceType.API,
+            labelPage = "tianji.permissions", labelKey = "api.agent.chatAttachmentDelete",
+            allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
+            oauthScopes = TianjiAgentPermissions.START_SCOPE)
+    @RequiresPermissions(codes = TianjiAgentPermissions.START)
+    @TianquanDataScope(menu = "portal.page.agent", fallbackMenus = {"tianji.page.runs", "tianji.page.dashboard"}, mode = TianquanDataScope.Mode.WRITE)
+    @DeleteMapping("/{chatId}/attachments/{attachmentId}")
+    public ResponseEntity<Void> deleteAttachment(
+            @PathVariable("chatId") @NotBlank @Size(max = 128) String chatId,
+            @PathVariable("attachmentId") @NotBlank @Size(max = 128) String attachmentId) {
+        var actor = access.require(TianjiAgentPermissions.CHAT_ATTACHMENT_DELETE_API).actor();
+        chatService.deleteAttachment(actor, chatId, attachmentId);
+        return ResponseEntity.noContent()
+                .cacheControl(CacheControl.noStore())
+                .build();
+    }
+
+    @Operation(operationId = "tianji.agent.chat.downloadArtifact", summary = "Download a sandbox-generated artifact from an owned chat session")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @PermissionResource(key = TianjiAgentPermissions.CHAT_ARTIFACT_READ_API, type = ResourceType.API,
+            labelPage = "tianji.permissions", labelKey = "api.agent.chatArtifactRead",
+            allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
+            oauthScopes = TianjiAgentPermissions.READ_SCOPE)
+    @RequiresPermissions(codes = TianjiAgentPermissions.READ)
+    @GetMapping(path = "/{chatId}/artifacts/{artifactId}/content", produces = MediaType.APPLICATION_OCTET_STREAM_VALUE)
+    public ResponseEntity<byte[]> downloadArtifact(
+            @PathVariable("chatId") @NotBlank @Size(max = 128) String chatId,
+            @PathVariable("artifactId") @NotBlank @Size(max = 128) String artifactId) {
+        var actor = access.require(TianjiAgentPermissions.CHAT_ARTIFACT_READ_API).actor();
+        DownloadedAssetVO asset = chatService.downloadArtifact(actor, chatId, artifactId);
+        return buildBinaryDownloadResponse(asset);
+    }
+
+    private static ResponseEntity<byte[]> buildBinaryDownloadResponse(DownloadedAssetVO asset) {
+        MediaType contentType;
+        try {
+            contentType = MediaType.parseMediaType(asset.meta().mimeType());
+        } catch (Exception ignored) {
+            contentType = MediaType.APPLICATION_OCTET_STREAM;
+        }
+        ContentDisposition disposition = ContentDisposition.attachment()
+                .filename(asset.meta().fileName(), StandardCharsets.UTF_8)
+                .build();
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .contentType(contentType)
+                .contentLength(asset.bytes().length)
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                .header("X-Content-Type-Options", "nosniff")
+                .body(asset.bytes());
     }
 }

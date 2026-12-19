@@ -1,5 +1,6 @@
 package top.egon.cola.platform.tianji.agent.server.integration.live;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
@@ -7,6 +8,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.lang.Nullable;
 import top.egon.cola.platform.tianji.agent.domain.TrustedAgentActor;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiAgentObjectStorageService.ArtifactViewVO;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiAgentObjectStorageService.AttachmentViewVO;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiExtensionOnboardingService.InstallProposalVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiSiAgentFlowExecutionService.TokenUsageVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.YaoguangKnowledgeHttpClient.YaoguangHitVO;
 import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeContext;
@@ -259,10 +263,42 @@ public class TianjiSiAgentChatRepository {
 
     private String serializeState(ChatStateRecordVO state) {
         try {
-            return objectMapper.writeValueAsString(state);
+            return objectMapper.writeValueAsString(compactInlinePreviews(state));
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to serialize SI chat state", ex);
         }
+    }
+
+    private static ChatStateRecordVO compactInlinePreviews(ChatStateRecordVO state) {
+        List<ChatMessageVO> compacted = state.messages().stream()
+                .map(msg -> {
+                    boolean hasInlineAtt = msg.attachments().stream()
+                            .anyMatch(a -> a.previewUrl() != null && a.previewUrl().startsWith("data:"));
+                    boolean hasInlineArt = msg.artifacts().stream()
+                            .anyMatch(a -> a.previewUrl() != null && a.previewUrl().startsWith("data:"));
+                    if (!hasInlineAtt && !hasInlineArt) {
+                        return msg;
+                    }
+                    List<AttachmentViewVO> atts = msg.attachments().stream()
+                            .map(a -> (a.previewUrl() != null && a.previewUrl().startsWith("data:"))
+                                    ? new AttachmentViewVO(a.attachmentId(), a.name(), a.mimeType(), a.sizeBytes(),
+                                    a.kind(), a.status(), null, a.downloadUrl(), a.transcriptText(), a.extractedPreview())
+                                    : a)
+                            .toList();
+                    List<ArtifactViewVO> arts = msg.artifacts().stream()
+                            .map(a -> (a.previewUrl() != null && a.previewUrl().startsWith("data:"))
+                                    ? new ArtifactViewVO(a.artifactId(), a.fileName(), a.mimeType(), a.sizeBytes(),
+                                    a.downloadUrl(), null, a.previewText(), a.createdAt())
+                                    : a)
+                            .toList();
+                    return new ChatMessageVO(
+                            msg.messageId(), msg.role(), msg.content(), msg.clientMessageId(), msg.runId(),
+                            msg.agentKey(), msg.agentDisplayName(), msg.agentVersion(), msg.modelName(),
+                            msg.activeSkillKey(), atts, msg.toolCalls(), msg.citations(), msg.searchEntryPointHtml(),
+                            msg.installProposals(), arts, msg.usage(), msg.status(), msg.createdAt());
+                })
+                .toList();
+        return new ChatStateRecordVO(state.title(), state.agentKey(), state.kbIds(), compacted);
     }
 
     private ChatStateRecordVO deserializeState(String rawJson) {
@@ -335,6 +371,7 @@ public class TianjiSiAgentChatRepository {
             Instant updatedAt) {
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public record ChatMessageVO(
             String messageId,
             String role,
@@ -345,18 +382,46 @@ public class TianjiSiAgentChatRepository {
             @Nullable String agentDisplayName,
             @Nullable Long agentVersion,
             @Nullable String modelName,
+            @Nullable String activeSkillKey,
+            List<AttachmentViewVO> attachments,
             List<TianjiAgentToolTraceVO> toolCalls,
             List<YaoguangHitVO> citations,
+            @Nullable String searchEntryPointHtml,
+            List<InstallProposalVO> installProposals,
+            List<ArtifactViewVO> artifacts,
             @Nullable TokenUsageVO usage,
             String status,
             Instant createdAt) {
 
         public ChatMessageVO {
+            attachments = attachments == null ? List.of() : List.copyOf(attachments);
             toolCalls = toolCalls == null ? List.of() : List.copyOf(toolCalls);
             citations = citations == null ? List.of() : List.copyOf(citations);
+            installProposals = installProposals == null ? List.of() : List.copyOf(installProposals);
+            artifacts = artifacts == null ? List.of() : List.copyOf(artifacts);
+        }
+
+        public ChatMessageVO(
+                String messageId,
+                String role,
+                String content,
+                @Nullable String clientMessageId,
+                @Nullable String runId,
+                @Nullable String agentKey,
+                @Nullable String agentDisplayName,
+                @Nullable Long agentVersion,
+                @Nullable String modelName,
+                List<TianjiAgentToolTraceVO> toolCalls,
+                List<YaoguangHitVO> citations,
+                @Nullable TokenUsageVO usage,
+                String status,
+                Instant createdAt) {
+            this(messageId, role, content, clientMessageId, runId, agentKey, agentDisplayName, agentVersion,
+                    modelName, null, List.of(), toolCalls, citations, null, List.of(), List.of(), usage, status, createdAt);
         }
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public record ChatStateRecordVO(
             String title,
             String agentKey,

@@ -11,6 +11,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import top.egon.cola.platform.tianji.agent.domain.AgentLedgerException;
 import top.egon.cola.platform.tianji.contract.agent.AgentErrorCodeEnum;
 import top.egon.cola.platform.tianji.contract.agent.AgentErrorDTO;
@@ -49,7 +50,7 @@ public final class AgentApiErrors {
         return error(HttpStatus.BAD_REQUEST, AgentErrorCodeEnum.TIANJI_INVALID_COMMAND);
     }
 
-    @ExceptionHandler(AgentRequestBodyAdvice.TooLarge.class)
+    @ExceptionHandler({AgentRequestBodyAdvice.TooLarge.class, MaxUploadSizeExceededException.class})
     ResponseEntity<AgentErrorDTO> tooLarge() {
         return error(HttpStatus.PAYLOAD_TOO_LARGE, AgentErrorCodeEnum.TIANJI_REQUEST_TOO_LARGE);
     }

@@ -287,12 +287,13 @@ public class TianjiAgentTianquanSessionBridgeFilter extends OncePerRequestFilter
         if (provider == null) {
             return null;
         }
-        return provider.load(rawBearer, portalSharedPath ? "tianji,portal" : "tianji").orElse(null);
+        return provider.load(rawBearer, portalSharedPath ? "tianji,portal,tianshu" : "tianji").orElse(null);
     }
 
     private static boolean isPortalSharedAgentPath(String path) {
         return path != null && (path.startsWith("/api/tianji/v1/agent-runs/chats")
-                || path.startsWith("/api/tianji/v1/agent-runs/catalog/"));
+                || path.startsWith("/api/tianji/v1/agent-runs/catalog/")
+                || path.startsWith("/api/tianji/v1/agent-runs/extensions"));
     }
 
     static DataScopeDecision translateCompiledScope(

@@ -3,12 +3,14 @@ package top.egon.cola.platform.tianji.agent.server.integration.live;
 import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+import java.net.URI;
 import java.time.Duration;
 import java.util.List;
 
 /**
  * Configuration properties for Tianji Agent's live integration with Tianshu SI catalog,
- * Yaoguang hybrid RAG, Yuheng LLM gateway, and Agent Flow (Google ADK).
+ * Yaoguang hybrid RAG & document parser, Yuheng LLM/audio/grounding gateway, Kata microVM sandbox,
+ * Ceph RGW S3 attachments/artifacts, and Agent Flow (Google ADK).
  */
 @Data
 @ConfigurationProperties(prefix = "stellar.tianji.agent.integrated-runtime")
@@ -21,17 +23,47 @@ public class TianjiIntegratedRuntimeProperties {
     private String tianshuNamespaceCode = "default";
     private String tianshuEnvCode = "test";
     private String tianshuAudience = "tianshu";
-    private List<String> tianshuScopes = List.of("config:read");
+    private List<String> tianshuScopes = List.of(
+            "config:read", "tianshu:si:act-on-behalf", "tianshu:si:self-install");
 
     private String yaoguangBaseUrl = "http://yaoguang-public.ziwei-test.svc.cluster.local";
     private String yaoguangAudience = "yaoguang";
     private List<String> yaoguangScopes = List.of("knowledge:read");
 
+    private String yuhengModelBaseUrl = "http://yuheng-model-service.ziwei-test.svc.cluster.local:8080";
     private String yuhengAudience = "yuheng";
-    private List<String> yuhengScopes = List.of("gateway:read");
+    private List<String> yuhengScopes = List.of("yuheng:llm:invoke", "yuheng:llm:read", "gateway:read");
 
     private String mcpBaseUrl = "http://yuheng-mcp-service.ziwei-test.svc.cluster.local:18084";
     private Duration mcpTimeout = Duration.ofSeconds(15);
+
+    /**
+     * Kata Containers microVM sandbox runner service in {@code agent-sandbox-test}.
+     */
+    private boolean sandboxEnabled = true;
+    private String sandboxBaseUrl = "http://agent-sandbox-runner.agent-sandbox-test.svc.cluster.local:18090";
+    private Duration sandboxTimeout = Duration.ofSeconds(40);
+
+    /**
+     * Ceph RGW S3 object storage for multimodal attachments ({@code agent-attachments/}) and
+     * sandbox-generated artifacts ({@code agent-artifacts/}); defaults to {@code INLINE} in tests.
+     */
+    private String storageMode = "INLINE";
+    private URI s3Endpoint;
+    private String s3Region = "us-east-1";
+    private String s3Bucket = "business-files";
+    private String s3AccessKeyId = "";
+    private String s3SecretAccessKey = "";
+    private boolean s3AutoCreateBucket = false;
+    private int maxAttachmentBytes = 20 * 1024 * 1024;
+    private int maxExtractedDocumentChars = 32_000;
+
+    /**
+     * External GitHub Skill & remote HTTPS MCP inspection endpoints (overrideable in unit tests).
+     */
+    private String githubApiBaseUrl = "https://api.github.com";
+    private String githubRawBaseUrl = "https://raw.githubusercontent.com";
+    private boolean allowPrivateNetworkInspectionForTests = false;
 
     /**
      * Strict model allowlist enforced across all Tianshu SI Agent executions.
@@ -40,14 +72,14 @@ public class TianjiIntegratedRuntimeProperties {
     private String defaultModel = "gpt-6-luna";
 
     private int defaultTopK = 5;
-    private Duration executionTimeout = Duration.ofSeconds(90);
+    private Duration executionTimeout = Duration.ofSeconds(120);
 
     /**
      * Agentic Flow sub-agent delegation and interactive multi-turn chat guardrails.
      */
     private int maxDelegationDepth = 2;
     private int maxDelegationsPerTurn = 6;
-    private long maxTotalTokensPerTurn = 32_768L;
+    private long maxTotalTokensPerTurn = 65_536L;
     private int maxHistoryTurns = 10;
     private String defaultChatAgentKey = "portal-general-assistant";
 }

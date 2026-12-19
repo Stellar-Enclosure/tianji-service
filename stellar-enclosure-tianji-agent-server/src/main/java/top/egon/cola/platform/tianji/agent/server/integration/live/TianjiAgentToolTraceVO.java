@@ -1,13 +1,15 @@
 package top.egon.cola.platform.tianji.agent.server.integration.live;
 
 import org.springframework.lang.Nullable;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiAgentObjectStorageService.ArtifactViewVO;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiExtensionOnboardingService.InstallProposalVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.YaoguangKnowledgeHttpClient.YaoguangHitVO;
 
 import java.util.List;
 
 /**
  * Hierarchical tool execution trace VO and real-time stream observer contract for RAG,
- * read-only MCP tools, and Agentic Flow sub-agent delegations.
+ * read-only MCP tools, web grounding, Kata microVM sandbox, progressive skills, and self-onboarding.
  */
 public record TianjiAgentToolTraceVO(
         String callId,
@@ -49,6 +51,15 @@ public record TianjiAgentToolTraceVO(
         }
 
         default void onCitation(YaoguangHitVO citation) {
+        }
+
+        default void onGroundingEntryPoint(String searchEntryPointHtml) {
+        }
+
+        default void onArtifact(ArtifactViewVO artifact) {
+        }
+
+        default void onInstallProposal(InstallProposalVO proposal) {
         }
 
         default void onDelta(String textDelta) {

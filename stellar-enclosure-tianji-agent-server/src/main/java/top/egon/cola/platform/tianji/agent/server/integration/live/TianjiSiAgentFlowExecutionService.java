@@ -21,11 +21,16 @@ import top.egon.cola.platform.tianji.agent.domain.AgentLedgerException;
 import top.egon.cola.platform.tianji.agent.domain.ClaimedAgentRun;
 import top.egon.cola.platform.tianji.agent.domain.TrustedAgentActor;
 import top.egon.cola.platform.tianji.agent.infrastructure.persistence.AgentLedgerService;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiAgentObjectStorageService.ArtifactViewVO;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiAgentObjectStorageService.LoadedAttachmentVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiAgentToolTraceVO.TianjiAgentStreamObserver;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiExtensionOnboardingService.InstallProposalVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianshuSiCatalogHttpClient.ResolvedSiAgentVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianshuSiCatalogHttpClient.ResolvedSiMcpServerVO;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianshuSiCatalogHttpClient.ResolvedSkillBundleVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianshuSiCatalogHttpClient.SiAgentSummaryVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianshuSiCatalogHttpClient.SiMcpToolVO;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianshuSiCatalogHttpClient.SkillBundledFileVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.YaoguangKnowledgeHttpClient.YaoguangHitVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.YaoguangKnowledgeHttpClient.YaoguangKnowledgeBaseVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.YaoguangRagToolCallback.ToolCallTraceVO;
@@ -81,6 +86,14 @@ public class TianjiSiAgentFlowExecutionService {
     private final ObjectMapper objectMapper;
     @Nullable
     private final TianquanClientCredentialsClient tokenClient;
+    @Nullable
+    private final YuhengCapabilitiesHttpClient yuhengCapabilitiesClient;
+    @Nullable
+    private final TianjiKataSandboxHttpClient sandboxClient;
+    @Nullable
+    private final TianjiAgentObjectStorageService storageService;
+    @Nullable
+    private final TianjiExtensionOnboardingService onboardingService;
     private final HttpClient mcpHttpClient;
 
     public TianjiSiAgentFlowExecutionService(
@@ -103,6 +116,23 @@ public class TianjiSiAgentFlowExecutionService {
             TianjiIntegratedRuntimeProperties properties,
             ObjectMapper objectMapper,
             @Nullable TianquanClientCredentialsClient tokenClient) {
+        this(tianshuClient, yaoguangClient, yuhengChatModel, agentFlowFactory, ledger, properties, objectMapper,
+                tokenClient, null, null, null, null);
+    }
+
+    public TianjiSiAgentFlowExecutionService(
+            TianshuSiCatalogHttpClient tianshuClient,
+            YaoguangKnowledgeHttpClient yaoguangClient,
+            ChatModel yuhengChatModel,
+            AgentFlowFactory agentFlowFactory,
+            @Nullable AgentLedgerService ledger,
+            TianjiIntegratedRuntimeProperties properties,
+            ObjectMapper objectMapper,
+            @Nullable TianquanClientCredentialsClient tokenClient,
+            @Nullable YuhengCapabilitiesHttpClient yuhengCapabilitiesClient,
+            @Nullable TianjiKataSandboxHttpClient sandboxClient,
+            @Nullable TianjiAgentObjectStorageService storageService,
+            @Nullable TianjiExtensionOnboardingService onboardingService) {
         this.tianshuClient = Objects.requireNonNull(tianshuClient, "tianshuClient");
         this.yaoguangClient = Objects.requireNonNull(yaoguangClient, "yaoguangClient");
         this.yuhengChatModel = Objects.requireNonNull(yuhengChatModel, "yuhengChatModel");
@@ -111,6 +141,10 @@ public class TianjiSiAgentFlowExecutionService {
         this.properties = Objects.requireNonNull(properties, "properties");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
         this.tokenClient = tokenClient;
+        this.yuhengCapabilitiesClient = yuhengCapabilitiesClient;
+        this.sandboxClient = sandboxClient;
+        this.storageService = storageService;
+        this.onboardingService = onboardingService;
         this.mcpHttpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(5))
                 .followRedirects(HttpClient.Redirect.NEVER)
@@ -220,7 +254,12 @@ public class TianjiSiAgentFlowExecutionService {
         String effectiveCorrelationId = delegationContext.parentRunId() != null
                 ? delegationContext.parentRunId()
                 : command.correlationId();
-        String composedUserPrompt = composePromptWithHistory(command.history(), command.prompt());
+        String effectiveChatId = command.chatId() != null && !command.chatId().isBlank()
+                ? command.chatId().trim()
+                : "chat-ephemeral";
+        List<LoadedAttachmentVO> turnAttachments = command.attachments() == null ? List.of() : command.attachments();
+        String composedUserPrompt = composeMultimodalTurnPrompt(
+                command.history(), command.prompt(), command.activeSkillKey(), resolved.visibleSkillBundles(), turnAttachments);
 
         ClaimedAgentRun claimed = beginLedgerRun(
                 actor, resolved, modelName, composedUserPrompt, command.input(), command.businessKey(),
@@ -234,7 +273,8 @@ public class TianjiSiAgentFlowExecutionService {
                 resolved.agent().version(),
                 delegationContext.depth());
 
-        // Isolated tool assembly: ONLY tools explicitly declared on this SI Agent are attached.
+        // Isolated tool assembly: child sub-agents only receive their explicitly declared tools,
+        // while root interactive runs (depth == 0) also attach user-visible V2 capabilities.
         List<ToolCallback> tools = new ArrayList<>();
         YaoguangRagToolCallback ragTool = null;
         if (enableRag) {
@@ -252,9 +292,13 @@ public class TianjiSiAgentFlowExecutionService {
         }
 
         List<TianjiSiMcpToolCallback> mcpCallbacks = new ArrayList<>();
+        Set<String> seenMcpServers = new LinkedHashSet<>();
         for (String serverKey : resolved.agent().mcpServerKeys()) {
+            if (serverKey == null || serverKey.isBlank() || !seenMcpServers.add(serverKey.trim())) {
+                continue;
+            }
             Optional<ResolvedSiMcpServerVO> mcpServerOpt =
-                    delegationContext.resolveMcpServerPinned(actor.tenantId(), serverKey, tianshuClient);
+                    delegationContext.resolveMcpServerPinned(actor.tenantId(), serverKey.trim(), tianshuClient);
             if (mcpServerOpt.isPresent()) {
                 ResolvedSiMcpServerVO mcpServer = mcpServerOpt.get();
                 for (SiMcpToolVO mcpTool : mcpServer.tools()) {
@@ -269,7 +313,32 @@ public class TianjiSiAgentFlowExecutionService {
                             runId,
                             delegationContext.parentRunId(),
                             delegationContext.depth(),
-                            observer);
+                            observer,
+                            false);
+                    mcpCallbacks.add(cb);
+                    tools.add(cb);
+                }
+            }
+        }
+        if (delegationContext.depth() == 0 && !resolved.dynamicVisibleMcps().isEmpty()) {
+            for (ResolvedSiMcpServerVO dynMcp : resolved.dynamicVisibleMcps()) {
+                if (!seenMcpServers.add(dynMcp.serverKey())) {
+                    continue;
+                }
+                for (SiMcpToolVO mcpTool : dynMcp.tools()) {
+                    TianjiSiMcpToolCallback cb = new TianjiSiMcpToolCallback(
+                            dynMcp,
+                            mcpTool,
+                            mcpHttpClient,
+                            tokenClient,
+                            properties,
+                            objectMapper,
+                            actor.tenantId(),
+                            runId,
+                            delegationContext.parentRunId(),
+                            delegationContext.depth(),
+                            observer,
+                            true);
                     mcpCallbacks.add(cb);
                     tools.add(cb);
                 }
@@ -311,7 +380,77 @@ public class TianjiSiAgentFlowExecutionService {
             }
         }
 
-        String systemInstruction = buildExecutionInstruction(resolved, enableRag, mcpCallbacks, subAgentCallbacks);
+        TianjiProgressiveSkillTools skillTools = null;
+        TianjiWebGroundingToolCallbacks groundingTools = null;
+        TianjiCodeExecToolCallback codeExecTool = null;
+        TianjiInspectExtensionTools inspectTools = null;
+        if (delegationContext.depth() == 0) {
+            List<ResolvedSkillBundleVO> v1SkillBundles = resolved.visibleSkillBundles().stream()
+                    .filter(ResolvedSkillBundleVO::skillV1)
+                    .toList();
+            if (!v1SkillBundles.isEmpty()) {
+                skillTools = new TianjiProgressiveSkillTools(
+                        v1SkillBundles,
+                        properties.isSandboxEnabled() ? sandboxClient : null,
+                        storageService,
+                        objectMapper,
+                        actor,
+                        effectiveChatId,
+                        turnAttachments,
+                        runId,
+                        delegationContext.parentRunId(),
+                        delegationContext.depth(),
+                        observer);
+                tools.addAll(skillTools.callbacks());
+            }
+            if (yuhengCapabilitiesClient != null) {
+                groundingTools = new TianjiWebGroundingToolCallbacks(
+                        yuhengCapabilitiesClient,
+                        objectMapper,
+                        actor,
+                        modelName,
+                        runId,
+                        delegationContext.parentRunId(),
+                        delegationContext.depth(),
+                        observer);
+                tools.addAll(groundingTools.callbacks());
+            }
+            if (sandboxClient != null && storageService != null && properties.isSandboxEnabled()) {
+                codeExecTool = new TianjiCodeExecToolCallback(
+                        sandboxClient,
+                        storageService,
+                        objectMapper,
+                        actor,
+                        effectiveChatId,
+                        turnAttachments,
+                        runId,
+                        delegationContext.parentRunId(),
+                        delegationContext.depth(),
+                        observer);
+                tools.add(codeExecTool);
+            }
+            if (onboardingService != null) {
+                inspectTools = new TianjiInspectExtensionTools(
+                        onboardingService,
+                        objectMapper,
+                        actor,
+                        runId,
+                        delegationContext.parentRunId(),
+                        delegationContext.depth(),
+                        observer);
+                tools.addAll(inspectTools.callbacks());
+            }
+        }
+
+        String systemInstruction = buildExecutionInstruction(
+                resolved,
+                enableRag,
+                mcpCallbacks,
+                subAgentCallbacks,
+                skillTools != null,
+                groundingTools != null,
+                codeExecTool != null,
+                inspectTools != null);
         String sanitizedAgentName = sanitizeAdkName(resolved.agent().resourceKey());
         String flowId = "tianji-si-" + sanitizedAgentName + "-" + UUID.randomUUID().toString().substring(0, 8);
 
@@ -348,7 +487,16 @@ public class TianjiSiAgentFlowExecutionService {
             if (session == null) {
                 throw new IllegalStateException("Agent Flow session creation returned null");
             }
-            Content userContent = Content.fromParts(Part.fromText(composedUserPrompt));
+            List<Part> contentParts = new ArrayList<>();
+            contentParts.add(Part.fromText(composedUserPrompt));
+            for (LoadedAttachmentVO att : turnAttachments) {
+                String kind = att.meta().kind();
+                if (("IMAGE".equals(kind) || "AUDIO".equals(kind))
+                        && att.bytes() != null && att.bytes().length > 0) {
+                    contentParts.add(Part.fromBytes(att.bytes(), att.meta().mimeType()));
+                }
+            }
+            Content userContent = Content.fromParts(contentParts.toArray(Part[]::new));
             long timeoutMs = Math.max(5_000L, properties.getExecutionTimeout().toMillis());
             List<Event> events = runner.runAsync(userId, session.id(), userContent)
                     .timeout(timeoutMs, TimeUnit.MILLISECONDS)
@@ -366,6 +514,9 @@ public class TianjiSiAgentFlowExecutionService {
             List<ToolCallTraceVO> legacyTraces = new ArrayList<>();
             List<TianjiAgentToolTraceVO> richTraces = new ArrayList<>();
             Map<String, YaoguangHitVO> mergedCitations = new LinkedHashMap<>();
+            List<ArtifactViewVO> generatedArtifacts = new ArrayList<>();
+            List<InstallProposalVO> installProposals = new ArrayList<>();
+            String searchEntryPointHtml = null;
 
             if (ragTool != null) {
                 legacyTraces.addAll(ragTool.traces());
@@ -390,6 +541,41 @@ public class TianjiSiAgentFlowExecutionService {
                 for (YaoguangHitVO hit : subCb.propagatedCitations()) {
                     putUniqueCitation(mergedCitations, hit);
                 }
+            }
+            if (skillTools != null) {
+                for (TianjiAgentToolTraceVO trace : skillTools.traces()) {
+                    richTraces.add(trace);
+                    legacyTraces.add(new ToolCallTraceVO(
+                            trace.toolName(), trace.argumentsJson(), trace.hitCount(), trace.latencyMs(), trace.status()));
+                }
+                generatedArtifacts.addAll(skillTools.generatedArtifacts());
+            }
+            if (groundingTools != null) {
+                for (TianjiAgentToolTraceVO trace : groundingTools.traces()) {
+                    richTraces.add(trace);
+                    legacyTraces.add(new ToolCallTraceVO(
+                            trace.toolName(), trace.argumentsJson(), trace.hitCount(), trace.latencyMs(), trace.status()));
+                }
+                for (YaoguangHitVO hit : groundingTools.citations()) {
+                    putUniqueCitation(mergedCitations, hit);
+                }
+                searchEntryPointHtml = groundingTools.searchEntryPointHtml();
+            }
+            if (codeExecTool != null) {
+                for (TianjiAgentToolTraceVO trace : codeExecTool.traces()) {
+                    richTraces.add(trace);
+                    legacyTraces.add(new ToolCallTraceVO(
+                            trace.toolName(), trace.argumentsJson(), trace.hitCount(), trace.latencyMs(), trace.status()));
+                }
+                generatedArtifacts.addAll(codeExecTool.generatedArtifacts());
+            }
+            if (inspectTools != null) {
+                for (TianjiAgentToolTraceVO trace : inspectTools.traces()) {
+                    richTraces.add(trace);
+                    legacyTraces.add(new ToolCallTraceVO(
+                            trace.toolName(), trace.argumentsJson(), trace.hitCount(), trace.latencyMs(), trace.status()));
+                }
+                installProposals.addAll(inspectTools.proposals());
             }
 
             List<YaoguangHitVO> citations = List.copyOf(mergedCitations.values());
@@ -428,6 +614,9 @@ public class TianjiSiAgentFlowExecutionService {
                     List.copyOf(legacyTraces),
                     List.copyOf(richTraces),
                     citations,
+                    searchEntryPointHtml,
+                    List.copyOf(generatedArtifacts),
+                    List.copyOf(installProposals),
                     new TokenUsageVO(tokens.inputTokens, tokens.outputTokens, tokens.totalTokens),
                     durationMs);
         } catch (RuntimeException failure) {
@@ -474,10 +663,73 @@ public class TianjiSiAgentFlowExecutionService {
     }
 
     private static void putUniqueCitation(Map<String, YaoguangHitVO> map, YaoguangHitVO hit) {
-        String key = (hit.chunkId() == null || hit.chunkId().isBlank())
-                ? hit.documentId() + ":" + hit.title()
-                : hit.chunkId();
+        String key;
+        if (hit.id() != null && !hit.id().isBlank()) {
+            key = hit.id();
+        } else if (hit.chunkId() != null && !hit.chunkId().isBlank()) {
+            key = hit.chunkId();
+        } else if (hit.uri() != null && !hit.uri().isBlank()) {
+            key = hit.uri();
+        } else {
+            key = hit.documentId() + ":" + hit.title();
+        }
         map.putIfAbsent(key, hit);
+    }
+
+    private String composeMultimodalTurnPrompt(
+            List<ChatHistoryMessageVO> history,
+            String latestUserPrompt,
+            @Nullable String activeSkillKey,
+            List<ResolvedSkillBundleVO> visibleSkills,
+            List<LoadedAttachmentVO> turnAttachments) {
+        StringBuilder sb = new StringBuilder(composePromptWithHistory(history, latestUserPrompt));
+        if (activeSkillKey != null && !activeSkillKey.isBlank() && visibleSkills != null) {
+            String trimmedKey = activeSkillKey.trim();
+            ResolvedSkillBundleVO selected = visibleSkills.stream()
+                    .filter(s -> trimmedKey.equals(s.skillKey()) || trimmedKey.equals(s.name()))
+                    .findFirst()
+                    .orElse(null);
+            if (selected != null) {
+                sb.append("\n\n[User Explicitly Activated Skill: /")
+                        .append(selected.skillKey())
+                        .append(" (")
+                        .append(selected.name())
+                        .append(")]\n")
+                        .append(selected.skillMarkdown());
+                if (!selected.files().isEmpty()) {
+                    sb.append("\nBundled skill files: ")
+                            .append(selected.files().stream().map(SkillBundledFileVO::path).toList());
+                }
+            }
+        }
+        if (turnAttachments != null && !turnAttachments.isEmpty()) {
+            for (LoadedAttachmentVO att : turnAttachments) {
+                String kind = att.meta().kind();
+                String fileName = att.meta().fileName();
+                if ("DOCUMENT".equals(kind)) {
+                    sb.append("\n\n[Uploaded Document Attachment: ")
+                            .append(fileName)
+                            .append(" (mime=").append(att.meta().mimeType())
+                            .append(", staged in sandbox as input/").append(fileName).append(")]\n");
+                    if (att.meta().extractedText() != null && !att.meta().extractedText().isBlank()) {
+                        sb.append(att.meta().extractedText());
+                    } else {
+                        sb.append("(Document stored in session; inspect via code_exec at input/").append(fileName).append(" if needed)");
+                    }
+                } else if ("AUDIO".equals(kind)) {
+                    sb.append("\n\n[Uploaded Voice Audio Attachment: ").append(fileName).append("]");
+                    if (att.meta().transcriptText() != null && !att.meta().transcriptText().isBlank()) {
+                        sb.append("\n[Speech Transcript]: ").append(att.meta().transcriptText());
+                    }
+                } else if ("IMAGE".equals(kind)) {
+                    sb.append("\n\n[Uploaded Image Attachment: ")
+                            .append(fileName)
+                            .append(" (mime=").append(att.meta().mimeType())
+                            .append(", attached inline and staged in sandbox as input/").append(fileName).append(")]");
+                }
+            }
+        }
+        return sb.toString();
     }
 
     private String composePromptWithHistory(List<ChatHistoryMessageVO> history, String latestUserPrompt) {
@@ -619,7 +871,11 @@ public class TianjiSiAgentFlowExecutionService {
             ResolvedSiAgentVO resolved,
             boolean enableRag,
             List<TianjiSiMcpToolCallback> mcpCallbacks,
-            List<TianjiSubAgentToolCallback> subAgentCallbacks) {
+            List<TianjiSubAgentToolCallback> subAgentCallbacks,
+            boolean hasSkillTools,
+            boolean hasGroundingTools,
+            boolean hasSandboxTool,
+            boolean hasInspectTools) {
         StringBuilder sb = new StringBuilder(resolved.composedSystemInstruction());
         if (enableRag) {
             sb.append("\n\nWhen the user asks about Stellar Enclosure specifications, error codes, architecture, "
@@ -628,12 +884,28 @@ public class TianjiSiAgentFlowExecutionService {
                     .append("` tool and cite the retrieved document titles or chunkIds in your answer.");
         }
         if (!mcpCallbacks.isEmpty()) {
-            sb.append("\n\nYou have access to read-only Stellar platform MCP tools (prefixed with `mcp__`). "
-                    + "Use them when live platform metadata or catalog state is requested.");
+            sb.append("\n\nYou have access to Stellar platform & user-onboarded MCP tools (prefixed with `mcp__`). "
+                    + "Use them when live platform metadata, catalog state, or connected external tool actions are requested.");
         }
         if (!subAgentCallbacks.isEmpty()) {
             sb.append("\n\nYou can delegate specialized subtasks to collaborator SI Agents via `call_agent__*` tools "
                     + "when deeper domain analysis or dedicated knowledge research improves accuracy.");
+        }
+        if (hasSkillTools) {
+            sb.append("\n\nWhen a task matches a skill in `<available_skills>`, call `load_skill` first to read its `SKILL.md` "
+                    + "before executing `read_skill_file` or `run_skill_script`.");
+        }
+        if (hasGroundingTools) {
+            sb.append("\n\nWhen the user asks for live public web facts, external documentation, or a specific public URL, "
+                    + "call `web_search` or `web_read` and cite the returned web sources.");
+        }
+        if (hasSandboxTool) {
+            sb.append("\n\nWhen the user asks for Python/Bash execution, calculations, data analysis, or chart/file generation, "
+                    + "call `code_exec` (isolated Kata Containers microVM) and write any generated charts or files into `os.environ['OUTPUT_DIR']`.");
+        }
+        if (hasInspectTools) {
+            sb.append("\n\nWhen the user pastes an external HTTPS MCP URL or a `https://github.com/...` Skill link and asks to inspect, "
+                    + "test, or onboard/connect it, call `inspect_mcp` or `inspect_skill` so an interactive install card is shown in the UI.");
         }
         return sb.toString();
     }
@@ -828,7 +1100,14 @@ public class TianjiSiAgentFlowExecutionService {
             @Nullable Integer topK,
             @Nullable String businessKey,
             @Nullable String correlationId,
-            @Nullable Map<String, Object> input) {
+            @Nullable Map<String, Object> input,
+            @Nullable String chatId,
+            @Nullable String activeSkillKey,
+            List<LoadedAttachmentVO> attachments) {
+
+        public InteractiveSiAgentCommand {
+            attachments = attachments == null ? List.of() : List.copyOf(attachments);
+        }
 
         public InteractiveSiAgentCommand(
                 String agentKey,
@@ -840,7 +1119,21 @@ public class TianjiSiAgentFlowExecutionService {
                 @Nullable Integer topK,
                 @Nullable String businessKey,
                 @Nullable String correlationId) {
-            this(agentKey, version, prompt, history, kbIds, enableRag, topK, businessKey, correlationId, null);
+            this(agentKey, version, prompt, history, kbIds, enableRag, topK, businessKey, correlationId, null, null, null, List.of());
+        }
+
+        public InteractiveSiAgentCommand(
+                String agentKey,
+                @Nullable Long version,
+                String prompt,
+                List<ChatHistoryMessageVO> history,
+                @Nullable List<String> kbIds,
+                @Nullable Boolean enableRag,
+                @Nullable Integer topK,
+                @Nullable String businessKey,
+                @Nullable String correlationId,
+                @Nullable Map<String, Object> input) {
+            this(agentKey, version, prompt, history, kbIds, enableRag, topK, businessKey, correlationId, input, null, null, List.of());
         }
     }
 
@@ -878,7 +1171,37 @@ public class TianjiSiAgentFlowExecutionService {
             List<ToolCallTraceVO> legacyToolCalls,
             List<TianjiAgentToolTraceVO> richToolCalls,
             List<YaoguangHitVO> citations,
+            @Nullable String searchEntryPointHtml,
+            List<ArtifactViewVO> artifacts,
+            List<InstallProposalVO> installProposals,
             TokenUsageVO usage,
             long durationMs) {
+
+        public SiAgentInteractiveExecutionResultVO {
+            artifacts = artifacts == null ? List.of() : List.copyOf(artifacts);
+            installProposals = installProposals == null ? List.of() : List.copyOf(installProposals);
+        }
+
+        public SiAgentInteractiveExecutionResultVO(
+                String runId,
+                @Nullable String parentRunId,
+                int delegationDepth,
+                String status,
+                String agentKey,
+                String agentDisplayName,
+                long agentVersion,
+                String contentSha256,
+                String modelName,
+                String engine,
+                String answer,
+                List<ToolCallTraceVO> legacyToolCalls,
+                List<TianjiAgentToolTraceVO> richToolCalls,
+                List<YaoguangHitVO> citations,
+                TokenUsageVO usage,
+                long durationMs) {
+            this(runId, parentRunId, delegationDepth, status, agentKey, agentDisplayName, agentVersion, contentSha256,
+                    modelName, engine, answer, legacyToolCalls, richToolCalls, citations, null, List.of(), List.of(),
+                    usage, durationMs);
+        }
     }
 }

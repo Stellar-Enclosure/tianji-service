@@ -3,8 +3,12 @@ package top.egon.cola.platform.tianji.agent.server.integration.live;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
 import top.egon.cola.platform.tianquan.auth.starter.TianquanClientCredentialsClient;
 
@@ -146,6 +150,57 @@ public class YaoguangKnowledgeHttpClient {
         }
     }
 
+    public String parseDocumentOnly(long tenantId, String fileName, String mimeType, byte[] content) {
+        if (content == null || content.length == 0) {
+            return "";
+        }
+        URI uri = URI.create(normalizeBaseUrl(properties.getYaoguangBaseUrl()) + WORKSPACE_PREFIX + "/parse");
+        String safeFileName = (fileName == null || fileName.isBlank()) ? "attachment.bin" : fileName.trim();
+        ByteArrayResource resource = new ByteArrayResource(content) {
+            @Override
+            public String getFilename() {
+                return safeFileName;
+            }
+        };
+        HttpHeaders partHeaders = new HttpHeaders();
+        try {
+            if (mimeType != null && !mimeType.isBlank()) {
+                partHeaders.setContentType(MediaType.parseMediaType(mimeType));
+            }
+        } catch (Exception ignored) {
+            partHeaders.setContentType(MediaType.APPLICATION_OCTET_STREAM);
+        }
+        MultiValueMap<String, Object> multipart = new LinkedMultiValueMap<>();
+        multipart.add("file", new HttpEntity<>(resource, partHeaders));
+        try {
+            String raw = restClient.post()
+                    .uri(uri)
+                    .headers(headers -> applyAuthHeaders(headers, tenantId))
+                    .contentType(MediaType.MULTIPART_FORM_DATA)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .body(multipart)
+                    .retrieve()
+                    .body(String.class);
+            if (raw == null || raw.isBlank()) {
+                return "";
+            }
+            JsonNode root = objectMapper.readTree(raw);
+            JsonNode data = root.has("data") && root.path("data").isObject() ? root.path("data") : root;
+            String text = textOrNull(data.path("normalizedText"));
+            if (text == null) {
+                text = textOrNull(data.path("markdownText"));
+            }
+            if (text == null) {
+                text = textOrNull(data.path("text"));
+            }
+            return text == null ? "" : text;
+        } catch (Exception ex) {
+            log.warn("Yaoguang stateless document parse failed tenant={} file={} errorType={} msg={}",
+                    tenantId, safeFileName, ex.getClass().getSimpleName(), ex.getMessage());
+            return "";
+        }
+    }
+
     private void applyAuthHeaders(HttpHeaders headers, long tenantId) {
         if (tokenClient != null) {
             String token = tokenClient.getAccessToken(properties.getYaoguangAudience(), properties.getYaoguangScopes());
@@ -186,6 +241,8 @@ public class YaoguangKnowledgeHttpClient {
     }
 
     public record YaoguangHitVO(
+            String id,
+            String sourceType,
             String kbId,
             String kbName,
             String kbScope,
@@ -197,7 +254,59 @@ public class YaoguangKnowledgeHttpClient {
             String excerpt,
             double score,
             Double vectorScore,
-            Double ftsScore) {
+            Double ftsScore,
+            String uri,
+            String domain) {
+
+        public YaoguangHitVO {
+            sourceType = (sourceType == null || sourceType.isBlank()) ? "KB" : sourceType.trim();
+            if (id == null || id.isBlank()) {
+                if (chunkId != null && !chunkId.isBlank()) {
+                    id = chunkId;
+                } else if (uri != null && !uri.isBlank()) {
+                    id = uri;
+                } else {
+                    id = (documentId == null ? "" : documentId) + ":" + (title == null ? "" : title);
+                }
+            }
+        }
+
+        public YaoguangHitVO(
+                String kbId,
+                String kbName,
+                String kbScope,
+                String chunkId,
+                String documentId,
+                String title,
+                String fileName,
+                String headingPath,
+                String excerpt,
+                double score,
+                Double vectorScore,
+                Double ftsScore) {
+            this(chunkId, "KB", kbId, kbName, kbScope, chunkId, documentId, title, fileName, headingPath,
+                    excerpt, score, vectorScore, ftsScore, null, null);
+        }
+
+        public static YaoguangHitVO webSource(String id, String title, String uri, String domain, String excerpt, double score) {
+            return new YaoguangHitVO(
+                    id,
+                    "WEB",
+                    "web-grounding",
+                    "Google Search Grounding",
+                    "WEB_GROUNDING",
+                    id,
+                    uri,
+                    title,
+                    domain,
+                    domain,
+                    excerpt,
+                    score,
+                    null,
+                    null,
+                    uri,
+                    domain);
+        }
     }
 
     public record YaoguangRetrievalResultVO(

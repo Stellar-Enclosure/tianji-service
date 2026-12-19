@@ -94,6 +94,33 @@ import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.P
 @PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.chatCancelRun", defaultLocale = "en-US",
         defaults = {@LocalizedText(locale = "en-US", text = "Cancel an active SI Agent chat generation run"),
                 @LocalizedText(locale = "zh-CN", text = "终止智能助手当前生成任务")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.chatAttachmentUpload", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Upload multimodal attachment to an owned chat session"),
+                @LocalizedText(locale = "zh-CN", text = "上传智能助手多模态会话附件")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.chatAttachmentRead", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Read or download an owned chat session attachment"),
+                @LocalizedText(locale = "zh-CN", text = "读取或下载智能助手会话附件")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.chatAttachmentDelete", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Delete an owned chat session attachment"),
+                @LocalizedText(locale = "zh-CN", text = "删除智能助手会话附件")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.chatArtifactRead", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Download a sandbox-generated artifact from an owned chat session"),
+                @LocalizedText(locale = "zh-CN", text = "下载智能助手沙箱执行产物")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.extensionList", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "List visible SI Skills, MCP tools, and personal share requests"),
+                @LocalizedText(locale = "zh-CN", text = "查询本人可见技能工具与共享申请")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.extensionInspect", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Inspect an external HTTPS MCP endpoint or GitHub Skill link"),
+                @LocalizedText(locale = "zh-CN", text = "探测外部 HTTPS MCP 或 GitHub Skill 链接")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.extensionInstall", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Self-install an inspected MCP or Skill into personal SELF visibility"),
+                @LocalizedText(locale = "zh-CN", text = "一键接入外部 MCP 或 Skill 到个人范围")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.extensionLifecycle", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Enable, disable, or delete a personal self-installed SI extension"),
+                @LocalizedText(locale = "zh-CN", text = "启停或移除个人接入的技能与工具")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.extensionShareRequest", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Submit or withdraw a tenant-scoped SI visibility share request"),
+                @LocalizedText(locale = "zh-CN", text = "提交或撤回租户内技能工具共享申请")})
 @PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.result", defaultLocale = "en-US",
         defaults = @LocalizedText(locale = "en-US", text = "Read an Agent result"))
 @PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.events", defaultLocale = "en-US",
@@ -198,6 +225,15 @@ public final class TianjiAgentPermissions {
     public static final String CHAT_DELETE_API = "tianji.api.agent.chatDelete";
     public static final String CHAT_SEND_MESSAGE_API = "tianji.api.agent.chatSendMessage";
     public static final String CHAT_CANCEL_RUN_API = "tianji.api.agent.chatCancelRun";
+    public static final String CHAT_ATTACHMENT_UPLOAD_API = "tianji.api.agent.chatAttachmentUpload";
+    public static final String CHAT_ATTACHMENT_READ_API = "tianji.api.agent.chatAttachmentRead";
+    public static final String CHAT_ATTACHMENT_DELETE_API = "tianji.api.agent.chatAttachmentDelete";
+    public static final String CHAT_ARTIFACT_READ_API = "tianji.api.agent.chatArtifactRead";
+    public static final String EXTENSION_LIST_API = "tianji.api.agent.extensionList";
+    public static final String EXTENSION_INSPECT_API = "tianji.api.agent.extensionInspect";
+    public static final String EXTENSION_INSTALL_API = "tianji.api.agent.extensionInstall";
+    public static final String EXTENSION_LIFECYCLE_API = "tianji.api.agent.extensionLifecycle";
+    public static final String EXTENSION_SHARE_REQUEST_API = "tianji.api.agent.extensionShareRequest";
     public static final String RESULT_API = "tianji.api.agent.result";
     public static final String EVENTS_API = "tianji.api.agent.events";
     public static final String CANCEL_API = "tianji.api.agent.cancel";

@@ -81,6 +81,63 @@ public class TianjiIntegratedRuntimeConfiguration {
         );
     }
 
+    @Bean("tianjiYuhengCapabilitiesHttpClient")
+    YuhengCapabilitiesHttpClient tianjiYuhengCapabilitiesHttpClient(
+            @Qualifier("tianjiIntegratedRestClient") RestClient restClient,
+            ObjectProvider<TianquanClientCredentialsClient> tokenClients,
+            TianjiIntegratedRuntimeProperties properties,
+            ObjectProvider<ObjectMapper> objectMappers) {
+        return new YuhengCapabilitiesHttpClient(
+                restClient,
+                tokenClients.getIfAvailable(),
+                properties,
+                objectMappers.getIfAvailable(ObjectMapper::new)
+        );
+    }
+
+    @Bean("tianjiKataSandboxHttpClient")
+    TianjiKataSandboxHttpClient tianjiKataSandboxHttpClient(
+            @Qualifier("tianjiIntegratedRestClient") RestClient restClient,
+            TianjiIntegratedRuntimeProperties properties,
+            ObjectProvider<ObjectMapper> objectMappers) {
+        return new TianjiKataSandboxHttpClient(
+                restClient,
+                properties,
+                objectMappers.getIfAvailable(ObjectMapper::new)
+        );
+    }
+
+    @Bean("tianjiAgentObjectStorageService")
+    TianjiAgentObjectStorageService tianjiAgentObjectStorageService(
+            @Qualifier("dataSource") ObjectProvider<DataSource> primaryDataSource,
+            ObjectProvider<DataSource> fallbackDataSources,
+            TianjiIntegratedRuntimeProperties properties,
+            @Qualifier("tianjiYaoguangKnowledgeHttpClient") YaoguangKnowledgeHttpClient yaoguangClient,
+            @Qualifier("tianjiYuhengCapabilitiesHttpClient") YuhengCapabilitiesHttpClient yuhengCapabilitiesClient,
+            ObjectProvider<ObjectMapper> objectMappers) {
+        DataSource dataSource = primaryDataSource.getIfAvailable(fallbackDataSources::getIfUnique);
+        JdbcTemplate jdbcTemplate = dataSource != null ? new JdbcTemplate(dataSource) : null;
+        return new TianjiAgentObjectStorageService(
+                jdbcTemplate,
+                properties,
+                yaoguangClient,
+                yuhengCapabilitiesClient,
+                objectMappers.getIfAvailable(ObjectMapper::new)
+        );
+    }
+
+    @Bean("tianjiExtensionOnboardingService")
+    TianjiExtensionOnboardingService tianjiExtensionOnboardingService(
+            @Qualifier("tianjiSiCatalogHttpClient") TianshuSiCatalogHttpClient tianshuClient,
+            TianjiIntegratedRuntimeProperties properties,
+            ObjectProvider<ObjectMapper> objectMappers) {
+        return new TianjiExtensionOnboardingService(
+                tianshuClient,
+                properties,
+                objectMappers.getIfAvailable(ObjectMapper::new)
+        );
+    }
+
     @Bean("tianjiSiAgentFlowFactory")
     AgentFlowFactory tianjiSiAgentFlowFactory() {
         return new AgentFlowFactory(new SpringAiModelAdapterFactory(), null);
@@ -95,7 +152,11 @@ public class TianjiIntegratedRuntimeConfiguration {
             ObjectProvider<AgentLedgerService> ledgerProvider,
             TianjiIntegratedRuntimeProperties properties,
             ObjectProvider<ObjectMapper> objectMappers,
-            ObjectProvider<TianquanClientCredentialsClient> tokenClients) {
+            ObjectProvider<TianquanClientCredentialsClient> tokenClients,
+            @Qualifier("tianjiYuhengCapabilitiesHttpClient") YuhengCapabilitiesHttpClient yuhengCapabilitiesClient,
+            @Qualifier("tianjiKataSandboxHttpClient") TianjiKataSandboxHttpClient sandboxClient,
+            @Qualifier("tianjiAgentObjectStorageService") TianjiAgentObjectStorageService storageService,
+            @Qualifier("tianjiExtensionOnboardingService") TianjiExtensionOnboardingService onboardingService) {
         ChatModel chatModel = yuhengSpringAiChatModel;
         return new TianjiSiAgentFlowExecutionService(
                 tianshuClient,
@@ -105,7 +166,11 @@ public class TianjiIntegratedRuntimeConfiguration {
                 ledgerProvider.getIfAvailable(),
                 properties,
                 objectMappers.getIfAvailable(ObjectMapper::new),
-                tokenClients.getIfAvailable()
+                tokenClients.getIfAvailable(),
+                yuhengCapabilitiesClient,
+                sandboxClient,
+                storageService,
+                onboardingService
         );
     }
 
@@ -123,11 +188,13 @@ public class TianjiIntegratedRuntimeConfiguration {
     TianjiSiAgentChatService tianjiSiAgentChatService(
             @Qualifier("tianjiSiAgentChatRepository") TianjiSiAgentChatRepository chatRepository,
             @Qualifier("tianjiSiAgentFlowExecutionService") TianjiSiAgentFlowExecutionService executionService,
+            @Qualifier("tianjiAgentObjectStorageService") TianjiAgentObjectStorageService storageService,
             TianjiIntegratedRuntimeProperties properties,
             ObjectProvider<ObjectMapper> objectMappers) {
         return new TianjiSiAgentChatService(
                 chatRepository,
                 executionService,
+                storageService,
                 properties,
                 objectMappers.getIfAvailable(ObjectMapper::new)
         );

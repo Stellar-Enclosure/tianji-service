@@ -1,14 +1,20 @@
 package top.egon.cola.platform.tianji.agent.server.integration.live;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
-import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Size;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.lang.Nullable;
 import top.egon.cola.platform.tianji.agent.domain.AgentLedgerException;
 import top.egon.cola.platform.tianji.agent.domain.TrustedAgentActor;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiAgentObjectStorageService.ArtifactViewVO;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiAgentObjectStorageService.AttachmentViewVO;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiAgentObjectStorageService.DownloadedAssetVO;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiAgentObjectStorageService.LoadedAttachmentVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiAgentToolTraceVO.TianjiAgentStreamObserver;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiExtensionOnboardingService.InstallProposalVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiSiAgentChatRepository.ChatMessageVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiSiAgentChatRepository.ChatSessionDetailVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiSiAgentChatRepository.ChatSessionSummaryVO;
@@ -45,6 +51,8 @@ public class TianjiSiAgentChatService {
 
     private final TianjiSiAgentChatRepository repository;
     private final TianjiSiAgentFlowExecutionService executionService;
+    @Nullable
+    private final TianjiAgentObjectStorageService storageService;
     private final TianjiIntegratedRuntimeProperties properties;
     private final ObjectMapper objectMapper;
     private final Map<String, ActiveStreamHandleVO> activeRuns = new ConcurrentHashMap<>();
@@ -54,8 +62,18 @@ public class TianjiSiAgentChatService {
             TianjiSiAgentFlowExecutionService executionService,
             TianjiIntegratedRuntimeProperties properties,
             ObjectMapper objectMapper) {
+        this(repository, executionService, null, properties, objectMapper);
+    }
+
+    public TianjiSiAgentChatService(
+            TianjiSiAgentChatRepository repository,
+            TianjiSiAgentFlowExecutionService executionService,
+            @Nullable TianjiAgentObjectStorageService storageService,
+            TianjiIntegratedRuntimeProperties properties,
+            ObjectMapper objectMapper) {
         this.repository = Objects.requireNonNull(repository, "repository");
         this.executionService = Objects.requireNonNull(executionService, "executionService");
+        this.storageService = storageService;
         this.properties = Objects.requireNonNull(properties, "properties");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper")
                 .copy()
@@ -83,10 +101,66 @@ public class TianjiSiAgentChatService {
     }
 
     public ChatSessionDetailVO getChat(TrustedAgentActor actor, String chatId) {
-        return repository.findById(actor, chatId)
+        ChatSessionDetailVO stored = repository.findById(actor, chatId)
                 .orElseThrow(() -> new AgentLedgerException(
                         AgentErrorCodeEnum.TIANJI_RESOURCE_NOT_FOUND,
                         "Chat session not found: " + chatId));
+        if (storageService == null || stored.messages().isEmpty()) {
+            return stored;
+        }
+        List<ChatMessageVO> hydrated = stored.messages().stream()
+                .map(msg -> {
+                    if (msg.attachments().isEmpty() && msg.artifacts().isEmpty()) {
+                        return msg;
+                    }
+                    List<AttachmentViewVO> atts = msg.attachments().stream()
+                            .map(a -> storageService.hydrateAttachmentPreview(actor, a))
+                            .toList();
+                    List<ArtifactViewVO> arts = msg.artifacts().stream()
+                            .map(a -> storageService.hydrateArtifactPreview(actor, a))
+                            .toList();
+                    return new ChatMessageVO(
+                            msg.messageId(), msg.role(), msg.content(), msg.clientMessageId(), msg.runId(),
+                            msg.agentKey(), msg.agentDisplayName(), msg.agentVersion(), msg.modelName(),
+                            msg.activeSkillKey(), atts, msg.toolCalls(), msg.citations(), msg.searchEntryPointHtml(),
+                            msg.installProposals(), arts, msg.usage(), msg.status(), msg.createdAt());
+                })
+                .toList();
+        return new ChatSessionDetailVO(
+                stored.chatId(), stored.title(), stored.agentKey(), stored.kbIds(),
+                hydrated, stored.revision(), stored.createdAt(), stored.updatedAt());
+    }
+
+    public AttachmentViewVO uploadAttachment(
+            TrustedAgentActor actor,
+            String chatId,
+            String originalFileName,
+            @Nullable String declaredMimeType,
+            byte[] bytes) {
+        ChatSessionDetailVO session = getChat(actor, chatId);
+        return requireStorageService().uploadAttachment(actor, session.chatId(), originalFileName, declaredMimeType, bytes);
+    }
+
+    public DownloadedAssetVO downloadAttachment(TrustedAgentActor actor, String chatId, String attachmentId) {
+        ChatSessionDetailVO session = getChat(actor, chatId);
+        return requireStorageService().downloadAsset(actor, session.chatId(), attachmentId, "ATTACHMENT");
+    }
+
+    public void deleteAttachment(TrustedAgentActor actor, String chatId, String attachmentId) {
+        ChatSessionDetailVO session = getChat(actor, chatId);
+        requireStorageService().deleteAttachment(actor, session.chatId(), attachmentId);
+    }
+
+    public DownloadedAssetVO downloadArtifact(TrustedAgentActor actor, String chatId, String artifactId) {
+        ChatSessionDetailVO session = getChat(actor, chatId);
+        return requireStorageService().downloadAsset(actor, session.chatId(), artifactId, "ARTIFACT");
+    }
+
+    private TianjiAgentObjectStorageService requireStorageService() {
+        if (storageService == null) {
+            throw new IllegalStateException("Object storage service is not configured");
+        }
+        return storageService;
     }
 
     public ChatSessionDetailVO updateChat(TrustedAgentActor actor, String chatId, UpdateChatCommand command) {
@@ -137,8 +211,8 @@ public class TianjiSiAgentChatService {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(command, "command");
         Objects.requireNonNull(outputStream, "outputStream");
-        if (command.message() == null || command.message().isBlank()) {
-            throw new IllegalArgumentException("message is required");
+        if (!command.isMessageOrAttachmentPresent()) {
+            throw new IllegalArgumentException("message or attachmentIds is required");
         }
         ChatSessionDetailVO session = getChat(actor, chatId);
         String clientMessageId = command.clientMessageId() != null && !command.clientMessageId().isBlank()
@@ -156,6 +230,15 @@ public class TianjiSiAgentChatService {
                 ? command.agentKey().trim()
                 : session.agentKey();
         List<String> effectiveKbIds = command.kbIds() != null ? sanitizeKbIds(command.kbIds()) : session.kbIds();
+        String activeSkillKey = command.activeSkillKey() != null && !command.activeSkillKey().isBlank()
+                ? command.activeSkillKey().trim()
+                : null;
+
+        List<LoadedAttachmentVO> loadedAttachments = (storageService != null && command.attachmentIds() != null
+                && !command.attachmentIds().isEmpty())
+                ? storageService.loadAttachmentsForTurn(actor, session.chatId(), command.attachmentIds())
+                : List.of();
+        List<AttachmentViewVO> attachmentViews = loadedAttachments.stream().map(LoadedAttachmentVO::view).toList();
 
         List<ChatHistoryMessageVO> history = session.messages().stream()
                 .map(m -> new ChatHistoryMessageVO(m.role(), m.content()))
@@ -163,7 +246,15 @@ public class TianjiSiAgentChatService {
 
         Instant userTimestamp = Instant.now();
         String userMessageId = "u-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
-        String trimmedUserText = command.message().trim();
+        String rawText = command.message() == null ? "" : command.message().trim();
+        String synthesizedTranscript = loadedAttachments.stream()
+                .map(a -> a.meta().transcriptText())
+                .filter(t -> t != null && !t.isBlank())
+                .findFirst()
+                .orElse(null);
+        String trimmedUserText = !rawText.isEmpty()
+                ? rawText
+                : (synthesizedTranscript != null ? synthesizedTranscript : "请分析并回答我上传的附件内容。");
         ChatMessageVO userMessage = new ChatMessageVO(
                 userMessageId,
                 "user",
@@ -173,6 +264,11 @@ public class TianjiSiAgentChatService {
                 effectiveAgentKey,
                 null,
                 null,
+                null,
+                activeSkillKey,
+                attachmentViews,
+                List.of(),
+                List.of(),
                 null,
                 List.of(),
                 List.of(),
@@ -229,6 +325,23 @@ public class TianjiSiAgentChatService {
             }
 
             @Override
+            public void onGroundingEntryPoint(String searchEntryPointHtml) {
+                if (searchEntryPointHtml != null && !searchEntryPointHtml.isBlank()) {
+                    writeSseQuietly(outputStream, writeLock, "grounding_entry_point", Map.of("html", searchEntryPointHtml));
+                }
+            }
+
+            @Override
+            public void onArtifact(ArtifactViewVO artifact) {
+                writeSseQuietly(outputStream, writeLock, "artifact", artifact);
+            }
+
+            @Override
+            public void onInstallProposal(InstallProposalVO proposal) {
+                writeSseQuietly(outputStream, writeLock, "install_proposal", proposal);
+            }
+
+            @Override
             public void onDelta(String textDelta) {
                 writeSseQuietly(outputStream, writeLock, "delta", Map.of("content", textDelta));
             }
@@ -251,7 +364,11 @@ public class TianjiSiAgentChatService {
                             command.enableRag(),
                             properties.getDefaultTopK(),
                             "chat:" + session.chatId(),
-                            null),
+                            null,
+                            null,
+                            session.chatId(),
+                            activeSkillKey,
+                            loadedAttachments),
                     observer);
 
             String finalStatus = cancelledFlag.get() ? "CANCELLED" : result.status();
@@ -265,8 +382,13 @@ public class TianjiSiAgentChatService {
                     result.agentDisplayName(),
                     result.agentVersion(),
                     result.modelName(),
+                    activeSkillKey,
+                    List.of(),
                     result.richToolCalls(),
                     result.citations(),
+                    result.searchEntryPointHtml(),
+                    result.installProposals(),
+                    result.artifacts(),
                     result.usage(),
                     finalStatus,
                     Instant.now());
@@ -284,6 +406,7 @@ public class TianjiSiAgentChatService {
             finishedPayload.put("title", saved.title());
             finishedPayload.put("runId", result.runId());
             finishedPayload.put("status", finalStatus);
+            finishedPayload.put("userMessage", userMessage);
             finishedPayload.put("message", assistantMessage);
             finishedPayload.put("durationMs", result.durationMs());
             writeSseFrame(outputStream, writeLock, "run_finished", finishedPayload);
@@ -328,6 +451,15 @@ public class TianjiSiAgentChatService {
         writeSseFrame(out, lock, "run_started", started);
         for (YaoguangHitVO citation : assistantMsg.citations()) {
             writeSseFrame(out, lock, "citation", citation);
+        }
+        if (assistantMsg.searchEntryPointHtml() != null && !assistantMsg.searchEntryPointHtml().isBlank()) {
+            writeSseFrame(out, lock, "grounding_entry_point", Map.of("html", assistantMsg.searchEntryPointHtml()));
+        }
+        for (ArtifactViewVO artifact : assistantMsg.artifacts()) {
+            writeSseFrame(out, lock, "artifact", artifact);
+        }
+        for (InstallProposalVO proposal : assistantMsg.installProposals()) {
+            writeSseFrame(out, lock, "install_proposal", proposal);
         }
         if (assistantMsg.content() != null && !assistantMsg.content().isEmpty()) {
             writeSseFrame(out, lock, "delta", Map.of("content", assistantMsg.content()));
@@ -416,9 +548,29 @@ public class TianjiSiAgentChatService {
 
     public record SendChatMessageCommand(
             @Nullable @Size(max = 128) String clientMessageId,
-            @NotBlank @Size(max = 16_000) String message,
+            @Nullable @Size(max = 16_000) String message,
             @Nullable @Size(max = 128) String agentKey,
             @Nullable List<String> kbIds,
-            @Nullable Boolean enableRag) {
+            @Nullable Boolean enableRag,
+            @Nullable @Size(max = 10) List<String> attachmentIds,
+            @Nullable @Size(max = 128) String activeSkillKey) {
+
+        public SendChatMessageCommand(
+                @Nullable String clientMessageId,
+                @Nullable String message,
+                @Nullable String agentKey,
+                @Nullable List<String> kbIds,
+                @Nullable Boolean enableRag) {
+            this(clientMessageId, message, agentKey, kbIds, enableRag, null, null);
+        }
+
+        @JsonIgnore
+        @AssertTrue(message = "message or attachmentIds must not both be empty")
+        public boolean isMessageOrAttachmentPresent() {
+            boolean hasText = message != null && !message.isBlank();
+            boolean hasAttachments = attachmentIds != null
+                    && attachmentIds.stream().anyMatch(id -> id != null && !id.isBlank());
+            return hasText || hasAttachments;
+        }
     }
 }

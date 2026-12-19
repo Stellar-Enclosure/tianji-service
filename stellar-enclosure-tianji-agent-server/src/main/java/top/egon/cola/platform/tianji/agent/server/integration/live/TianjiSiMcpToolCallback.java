@@ -12,6 +12,8 @@ import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiAgentTo
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianshuSiCatalogHttpClient.ResolvedSiMcpServerVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianshuSiCatalogHttpClient.SiMcpToolVO;
 import top.egon.cola.platform.tianquan.auth.starter.TianquanClientCredentialsClient;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeContext;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanMeDataScopeVO;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -20,10 +22,12 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -50,6 +54,7 @@ public class TianjiSiMcpToolCallback implements ToolCallback {
     @Nullable
     private final String parentRunId;
     private final int depth;
+    private final boolean dynamicRemoteOverlay;
     private final TianjiAgentStreamObserver observer;
     private final List<TianjiAgentToolTraceVO> traces = new CopyOnWriteArrayList<>();
 
@@ -65,6 +70,23 @@ public class TianjiSiMcpToolCallback implements ToolCallback {
             @Nullable String parentRunId,
             int depth,
             @Nullable TianjiAgentStreamObserver observer) {
+        this(server, tool, httpClient, tokenClient, properties, objectMapper,
+                tenantId, owningRunId, parentRunId, depth, observer, false);
+    }
+
+    public TianjiSiMcpToolCallback(
+            ResolvedSiMcpServerVO server,
+            SiMcpToolVO tool,
+            HttpClient httpClient,
+            @Nullable TianquanClientCredentialsClient tokenClient,
+            TianjiIntegratedRuntimeProperties properties,
+            ObjectMapper objectMapper,
+            long tenantId,
+            String owningRunId,
+            @Nullable String parentRunId,
+            int depth,
+            @Nullable TianjiAgentStreamObserver observer,
+            boolean dynamicRemoteOverlay) {
         this.server = Objects.requireNonNull(server, "server");
         this.tool = Objects.requireNonNull(tool, "tool");
         this.httpClient = Objects.requireNonNull(httpClient, "httpClient");
@@ -75,6 +97,7 @@ public class TianjiSiMcpToolCallback implements ToolCallback {
         this.owningRunId = Objects.requireNonNull(owningRunId, "owningRunId");
         this.parentRunId = parentRunId;
         this.depth = depth;
+        this.dynamicRemoteOverlay = dynamicRemoteOverlay;
         this.observer = observer == null ? TianjiAgentStreamObserver.NOOP : observer;
         this.endpointUri = resolveEndpointUri(server, properties);
         String exposedName = buildExposedToolName(server.serverKey(), tool.name());
@@ -158,13 +181,21 @@ public class TianjiSiMcpToolCallback implements ToolCallback {
                         "MCP notifications/initialized failed with HTTP " + notifyResp.statusCode());
             }
 
+            String targetToolName = dynamicRemoteOverlay
+                    ? "ext." + tool.name().replaceAll("[^A-Za-z0-9_-]", "_")
+                    : tool.name();
+            Map<String, Object> callParams = new LinkedHashMap<>();
+            callParams.put("name", targetToolName);
+            callParams.put("arguments", arguments);
+            Map<String, Object> actingMeta = buildActingMeta(tenantId);
+            if (!actingMeta.isEmpty()) {
+                callParams.put("_meta", actingMeta);
+            }
             String callPayload = objectMapper.writeValueAsString(Map.of(
                     "jsonrpc", "2.0",
                     "id", 2,
                     "method", "tools/call",
-                    "params", Map.of(
-                            "name", tool.name(),
-                            "arguments", arguments)));
+                    "params", callParams));
             HttpResponse<String> callResp = sendMcpPost(callPayload, sessionId);
             if (callResp.statusCode() != 200) {
                 return finishRejected(callId, safeInput, startedMs, "MCP_CALL_HTTP_" + callResp.statusCode(),
@@ -302,6 +333,45 @@ public class TianjiSiMcpToolCallback implements ToolCallback {
         } catch (Exception ignored) {
             return "{\"status\":\"ERROR\"}";
         }
+    }
+
+    private static Map<String, Object> buildActingMeta(long tenantId) {
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("actingTenantId", Long.toString(tenantId));
+        Long userId = TianquanDataScopeContext.currentUserId();
+        if (userId != null && userId > 0L) {
+            meta.put("actingUserId", Long.toString(userId));
+        }
+        TianquanMeDataScopeVO actor = TianquanDataScopeContext.currentActor();
+        if (actor != null) {
+            Set<String> orgIds = new LinkedHashSet<>();
+            if (actor.orgId() != null && actor.orgId() > 0L) {
+                orgIds.add(Long.toString(actor.orgId()));
+            }
+            if (actor.ancestorOrgIds() != null) {
+                actor.ancestorOrgIds().stream().filter(Objects::nonNull).filter(id -> id > 0L)
+                        .map(String::valueOf).forEach(orgIds::add);
+            }
+            if (!orgIds.isEmpty()) {
+                meta.put("actingOrgIds", List.copyOf(orgIds));
+            }
+            Set<String> deptIds = new LinkedHashSet<>();
+            if (actor.deptId() != null && actor.deptId() > 0L) {
+                deptIds.add(Long.toString(actor.deptId()));
+            }
+            if (actor.extraDeptIds() != null) {
+                actor.extraDeptIds().stream().filter(Objects::nonNull).filter(id -> id > 0L)
+                        .map(String::valueOf).forEach(deptIds::add);
+            }
+            if (actor.ancestorDeptIds() != null) {
+                actor.ancestorDeptIds().stream().filter(Objects::nonNull).filter(id -> id > 0L)
+                        .map(String::valueOf).forEach(deptIds::add);
+            }
+            if (!deptIds.isEmpty()) {
+                meta.put("actingDeptIds", List.copyOf(deptIds));
+            }
+        }
+        return meta;
     }
 
     private static URI resolveEndpointUri(ResolvedSiMcpServerVO server, TianjiIntegratedRuntimeProperties properties) {

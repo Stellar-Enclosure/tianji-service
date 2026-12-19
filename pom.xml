@@ -20,7 +20,7 @@
     <properties>
         <spring-ai.version>2.0.2</spring-ai.version>
         <google-adk.version>1.13.0</google-adk.version>
-        <agent-flow.version>0.0.2-SNAPSHOT</agent-flow.version>
+        <agent-flow.version>0.0.3</agent-flow.version>
         <flowable.version>8.0.0</flowable.version>
         <transactional-outbox.version>0.0.2-SNAPSHOT</transactional-outbox.version>
         <mapstruct.version>1.6.3</mapstruct.version>
