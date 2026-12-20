@@ -41,6 +41,10 @@ public class TianjiIntegratedRuntimeProperties {
      * Kata Containers microVM sandbox runner service in {@code agent-sandbox-test}.
      */
     private boolean sandboxEnabled = true;
+    private boolean codingEnabled;
+    private boolean observationsEnabled;
+    private URI observationEndpoint = URI.create(
+            "http://tianxuan-service.ziwei-test.svc.cluster.local:8080/api/v1/tianxuan/agent-observations/events");
     private String sandboxBaseUrl = "http://agent-sandbox-runner.agent-sandbox-test.svc.cluster.local:18090";
     private Duration sandboxTimeout = Duration.ofSeconds(40);
 

@@ -25,6 +25,12 @@ import top.egon.cola.platform.tianji.agent.server.security.TianjiAgentAccess;
 import top.egon.cola.platform.tianji.agent.server.security.TianjiAgentPermissions;
 import top.egon.cola.platform.tianji.agent.server.security.VerifiedAgentIssuerFilter;
 import top.egon.cola.platform.tianquan.jianshen.starter.permission.PermissionExecutionGuard;
+import top.egon.cola.platform.tianquan.jianshen.contract.authorization.SystemAuthorizationSnapshot;
+import top.egon.cola.platform.tianquan.jianshen.contract.permission.EffectivePermissionSnapshot;
+import top.egon.cola.platform.tianquan.jianshen.starter.security.Rbac3AuthenticationToken;
+import top.egon.cola.platform.tianquan.jianshen.starter.security.Rbac3UserDetails;
+import top.egon.cola.platform.tianquan.shoubing.contract.AuthenticationContext;
+import top.egon.cola.platform.tianquan.shoubing.contract.IdentityPrincipal;
 import top.egon.cola.platform.tianquan.shoubing.contract.ServiceIdentityPrincipal;
 import top.egon.cola.platform.tianquan.shoubing.starter.security.IdpAuthenticationToken;
 
@@ -46,6 +52,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -67,6 +74,9 @@ class TianjiAgentV2CapabilitiesTest {
     private HttpServer server;
     private int port;
     private final List<String> llmPayloads = new CopyOnWriteArrayList<>();
+    private final List<JsonNode> observations = new CopyOnWriteArrayList<>();
+    private volatile boolean projectTurn;
+    private volatile boolean failModel;
     private final List<String> sandboxPayloads = new CopyOnWriteArrayList<>();
     private final List<String> selfInstallPayloads = new CopyOnWriteArrayList<>();
     private final List<String> shareRequestPayloads = new CopyOnWriteArrayList<>();
@@ -207,6 +217,23 @@ class TianjiAgentV2CapabilitiesTest {
                 .contains("event: delta")
                 .contains("event: run_finished");
 
+        assertThat(observations.getFirst().path("kind").asText()).isEqualTo("RUN");
+        assertThat(observations.getLast().path("status").asText()).isEqualTo("COMPLETED");
+        assertThat(observations.getLast().at("/content/answer").asText()).isNotBlank();
+        assertThat(observations.stream().filter(e -> "MODEL".equals(e.path("kind").asText())
+                && "END".equals(e.path("phase").asText())).count()).isEqualTo(llmPayloads.size());
+        assertThat(observations.stream().filter(e -> "SANDBOX".equals(e.path("kind").asText())
+                && "END".equals(e.path("phase").asText()))).anySatisfy(e -> {
+            assertThat(e.at("/content/result/exitCode").asInt(-1)).isZero();
+            assertThat(e.at("/content/result/stdout").asText()).contains("sla_chart.png");
+        });
+        assertThat(observations.toString()).doesNotContain("data:image/png;base64,", "data:audio/webm;base64,");
+        int savedEvents = observations.size();
+        mvc.perform(post("/api/tianji/v1/agent-runs/chats/" + chatId + "/messages:stream")
+                        .contentType(MediaType.APPLICATION_JSON).content(sendPayload))
+                .andExpect(status().isOk());
+        assertThat(observations).hasSize(savedEvents);
+
         // Verify multimodal OpenAI request sent to Yuheng carried image_url, input_audio, parsed PDF text, and "/" active skill!
         String firstLlmReq = llmPayloads.getFirst();
         assertThat(firstLlmReq)
@@ -217,6 +244,8 @@ class TianjiAgentV2CapabilitiesTest {
                 .contains("<available_skills>");
 
         // Verify Kata sandbox staged turn attachments under input/
+        // A service principal can use ephemeral scripts but receives no private user workspace.
+        assertThat(firstLlmReq).doesNotContain("list_directory", "write_file");
         assertThat(sandboxPayloads).isNotEmpty();
         assertThat(sandboxPayloads.getFirst()).contains("input/sla-spec.pdf");
 
@@ -278,6 +307,68 @@ class TianjiAgentV2CapabilitiesTest {
                 .andExpect(jsonPath("$.requiresSandbox").value(true));
     }
 
+    @Test
+    void persistsProjectAcrossToolCallsAndExposesOnlyObservedResultOfTheRequestedFile() throws Exception {
+        projectTurn = true;
+        RuntimeHarness h = buildHarness();
+        authenticateChatUser();
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new TianjiSiAgentChatController(h.chatService, h.access))
+                .addFilters(new VerifiedAgentIssuerFilter()).setControllerAdvice(new AgentApiErrors()).build();
+        String chats = "/api/tianji/v1/agent-runs/chats";
+        String chatId = objectMapper.readTree(mvc.perform(post(chats).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"agentKey\":\"portal-general-assistant\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsByteArray()).path("chatId").asText();
+        String url = chats + "/" + chatId;
+        mvc.perform(get(url + "/workspace")).andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(0));
+        String sse = mvc.perform(post(url + "/messages:stream").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"clientMessageId\":\"project-1\",\"message\":\"修复项目再打包\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertThat(sse).contains("event: run_finished", "project.zip", "event: artifact");
+        assertThat(llmPayloads.getFirst()).contains("list_directory", "write_file", "run_command", "apply_patch",
+                "run_tests", "package_project", "expectedRevision");
+        assertThat(observations.getFirst().at("/content/userInput").asText()).isEqualTo("修复项目再打包");
+        assertThat(observations.getLast().path("status").asText()).isEqualTo("COMPLETED");
+        assertThat(observations).allSatisfy(e -> {
+            assertThat(e.path("sessionId").asText()).isEqualTo(chatId);
+            assertThat(e.path("rootRunId").asText()).isEqualTo(observations.getFirst().path("runId").asText());
+        });
+        assertThat(observations.stream().filter(e -> e.path("phase").asText().equals("END")
+                        && e.path("kind").asText().equals("SANDBOX")).map(e -> e.path("status").asText()))
+                .containsExactly("FAILED", "SUCCEEDED");
+        assertThat(observations.stream().filter(e -> "MODEL".equals(e.path("kind").asText())
+                        && "END".equals(e.path("phase").asText()))).hasSize(llmPayloads.size());
+        assertThat(sandboxPayloads).hasSize(2);
+        mvc.perform(get(url + "/workspace").param("path", "main.py")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.revision").value(3)).andExpect(jsonPath("$.preview.text").value("print(42)"));
+        mvc.perform(get(url + "/workspace").param("path", "absent.py")).andExpect(status().isNotFound());
+        failModel = true;
+        String failure = mvc.perform(post(url + "/messages:stream").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"clientMessageId\":\"project-2\",\"message\":\"再次检查\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertThat(failure).contains("event: error").doesNotContain("upstream-internal-diagnostic");
+        assertThat(observations.getLast().path("status").asText()).isEqualTo("FAILED");
+        assertThat(observations.stream().filter(e -> "MODEL".equals(e.path("kind").asText())
+                && "FAILED".equals(e.path("status").asText()))).hasSize(1);
+        assertThat(observations.toString()).doesNotContain("upstream-internal-diagnostic");
+    }
+
+    private static void authenticateChatUser() {
+        var details = mock(Rbac3UserDetails.class);
+        var token = mock(Rbac3AuthenticationToken.class);
+        Instant now = Instant.now();
+        IdentityPrincipal identity = new IdentityPrincipal("user-1001", "1", "session-fixture", Set.of("tianji"),
+                now.minusSeconds(10), now.plusSeconds(300), AuthenticationContext.password());
+        when(token.isAuthenticated()).thenReturn(true);
+        when(token.getPrincipal()).thenReturn(details);
+        when(details.identity()).thenReturn(identity);
+        var snapshot = mock(SystemAuthorizationSnapshot.class);
+        var view = mock(EffectivePermissionSnapshot.class);
+        when(view.issuer()).thenReturn("https://tianquan.stellar.internal");
+        when(snapshot.permissionSnapshot()).thenReturn(view);
+        when(details.snapshot()).thenReturn(snapshot);
+        SecurityContextHolder.getContext().setAuthentication(token);
+    }
+
     private void authenticateMvcPrincipal() {
         Instant now = Instant.now();
         var identity = new ServiceIdentityPrincipal("user-1001", "1", "user-1001", "tok-v2",
@@ -299,6 +390,7 @@ class TianjiAgentV2CapabilitiesTest {
         props.setMcpBaseUrl(baseUrl);
         props.setSandboxBaseUrl(baseUrl);
         props.setSandboxEnabled(true);
+        props.setCodingEnabled(true);
         props.setStorageMode("INLINE");
         props.setGithubApiBaseUrl(baseUrl);
         props.setGithubRawBaseUrl(baseUrl);
@@ -328,7 +420,8 @@ class TianjiAgentV2CapabilitiesTest {
         AgentFlowFactory flowFactory = new AgentFlowFactory(new SpringAiModelAdapterFactory(), null);
         TianjiSiAgentFlowExecutionService execService = new TianjiSiAgentFlowExecutionService(
                 tianshuClient, yaoguangClient, chatModel, flowFactory, null, props, objectMapper, null,
-                yuhengCapClient, sandboxClient, storageService, onboardingService);
+                yuhengCapClient, sandboxClient, storageService, onboardingService,
+                new TianjiObservationService(objectMapper, observations::add));
         TianjiSiAgentChatRepository repo = new TianjiSiAgentChatRepository(null, objectMapper);
         TianjiSiAgentChatService chatService = new TianjiSiAgentChatService(
                 repo, execService, storageService, props, objectMapper);
@@ -436,6 +529,12 @@ class TianjiAgentV2CapabilitiesTest {
         }
         String raw = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
         sandboxPayloads.add(raw);
+        if (projectTurn) {
+            var response = TianjiCodingToolsTest.mockRunner(objectMapper.readTree(raw),
+                    new java.util.concurrent.atomic.AtomicBoolean());
+            writeJson(exchange, 200, objectMapper.writeValueAsString(response));
+            return;
+        }
         String b64Png = Base64.getEncoder().encodeToString(MIN_PNG);
         writeJson(exchange, 200, """
                 {
@@ -491,6 +590,27 @@ class TianjiAgentV2CapabilitiesTest {
     private void handleYuhengChatCompletions(HttpExchange exchange) throws IOException {
         String raw = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
         llmPayloads.add(raw);
+        if (failModel) {
+            writeJson(exchange, 400, "{\"error\":\"upstream-internal-diagnostic\"}");
+            return;
+        }
+        if (projectTurn) {
+            String reply = switch (llmPayloads.size()) {
+                case 1 -> toolCall("list_directory", "{}");
+                case 2 -> toolCall("write_file", "{\"path\":\"main.py\",\"content\":\"print(missing)\",\"expectedRevision\":0}");
+                case 3 -> toolCall("run_command", "{\"command\":\"python3 main.py\",\"expectedRevision\":1}");
+                case 4 -> toolCall("apply_patch", "{\"path\":\"main.py\",\"oldText\":\"missing\",\"newText\":\"42\",\"expectedRevision\":1}");
+                case 5 -> toolCall("run_tests", "{\"command\":\"python3 main.py\",\"expectedRevision\":2}");
+                case 6 -> toolCall("package_project", "{\"fileName\":\"project.zip\"}");
+                default -> """
+                        {"id":"final","model":"gemini-3-8-flash","choices":[{"index":0,
+                          "message":{"role":"assistant","content":"修复通过"},"finish_reason":"stop"}],
+                          "usage":{"prompt_tokens":120,"completion_tokens":45,"total_tokens":165}}
+                        """;
+            };
+            writeJson(exchange, 200, reply);
+            return;
+        }
         JsonNode root = objectMapper.readTree(raw);
         List<String> called = new ArrayList<>();
         for (JsonNode m : root.path("messages")) {

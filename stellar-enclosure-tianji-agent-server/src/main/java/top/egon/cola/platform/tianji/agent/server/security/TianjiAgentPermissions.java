@@ -82,6 +82,9 @@ import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.P
 @PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.chatGet", defaultLocale = "en-US",
         defaults = {@LocalizedText(locale = "en-US", text = "Read an owned SI Agent chat session and messages"),
                 @LocalizedText(locale = "zh-CN", text = "查看智能助手对话详情")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.chatWorkspace", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Read an owned coding workspace"),
+                @LocalizedText(locale = "zh-CN", text = "查看本人智能助手编程工作区")})
 @PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.chatUpdate", defaultLocale = "en-US",
         defaults = {@LocalizedText(locale = "en-US", text = "Update owned SI Agent chat session metadata"),
                 @LocalizedText(locale = "zh-CN", text = "更新智能助手对话配置")})
@@ -220,6 +223,7 @@ public final class TianjiAgentPermissions {
     public static final String SI_EXECUTE_API = "tianji.api.agent.siExecute";
     public static final String CHAT_CREATE_API = "tianji.api.agent.chatCreate";
     public static final String CHAT_LIST_API = "tianji.api.agent.chatList";
+    public static final String CHAT_WORKSPACE_API = "tianji.api.agent.chatWorkspace";
     public static final String CHAT_GET_API = "tianji.api.agent.chatGet";
     public static final String CHAT_UPDATE_API = "tianji.api.agent.chatUpdate";
     public static final String CHAT_DELETE_API = "tianji.api.agent.chatDelete";

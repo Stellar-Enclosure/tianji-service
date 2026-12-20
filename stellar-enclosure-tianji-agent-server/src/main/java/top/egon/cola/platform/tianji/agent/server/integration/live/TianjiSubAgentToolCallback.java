@@ -165,6 +165,7 @@ public class TianjiSubAgentToolCallback implements ToolCallback {
                 : task + "\n\n[Context from delegating agent]\n" + extraContext;
 
         TianjiAgentStreamObserver childObserver = new TianjiAgentStreamObserver() {
+            @Override public TianjiObservedRun observation() { return observer.observation(); }
             @Override
             public void onRunStarted(String runId, String parentRunId, String agentKey,
                                      String agentDisplayName, long agentVersion, int depth) {
@@ -238,8 +239,8 @@ public class TianjiSubAgentToolCallback implements ToolCallback {
             response.put("citationCount", childResult.citations().size());
             return objectMapper.writeValueAsString(response);
         } catch (Exception ex) {
-            log.warn("Sub-agent execution failed parentRunId={} target={} errorType={} msg={}",
-                    currentRunId, targetAgent.resourceKey(), ex.getClass().getSimpleName(), ex.getMessage());
+            log.warn("Sub-agent execution failed parentRunId={} target={} errorType={}",
+                    currentRunId, targetAgent.resourceKey(), ex.getClass().getSimpleName());
             return finishGuardrailRejection(callId, safeInput, childDepth, startedMs,
                     "SUB_AGENT_EXECUTION_FAILED",
                     "Sub-agent '" + targetAgent.resourceKey() + "' failed; please answer directly with available context.");

@@ -35,6 +35,9 @@ public record TianjiAgentToolTraceVO(
         TianjiAgentStreamObserver NOOP = new TianjiAgentStreamObserver() {
         };
 
+        @Nullable
+        default TianjiObservedRun observation() { return null; }
+
         default void onRunStarted(
                 String runId,
                 @Nullable String parentRunId,

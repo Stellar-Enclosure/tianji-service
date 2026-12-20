@@ -131,6 +131,16 @@ public class TianjiSiAgentChatService {
                 hydrated, stored.revision(), stored.createdAt(), stored.updatedAt());
     }
 
+    public TianjiWorkspaceService.WorkspaceInventoryVO workspace(
+            TrustedAgentActor actor, String chatId, @Nullable String path) {
+        var chat = repository.findById(actor, chatId).orElseThrow(() ->
+                new AgentLedgerException(AgentErrorCodeEnum.TIANJI_RESOURCE_NOT_FOUND, "Chat session not found"));
+        if (!properties.isSandboxEnabled() || !properties.isCodingEnabled()) {
+            throw new AgentLedgerException(AgentErrorCodeEnum.TIANJI_RESOURCE_NOT_FOUND, "Workspace unavailable");
+        }
+        return requireStorageService().workspaces().inspect(actor, chat.chatId(), path);
+    }
+
     public AttachmentViewVO uploadAttachment(
             TrustedAgentActor actor,
             String chatId,
@@ -185,6 +195,9 @@ public class TianjiSiAgentChatService {
                     AgentErrorCodeEnum.TIANJI_RESOURCE_NOT_FOUND,
                     "Chat session not found: " + chatId);
         }
+        activeRuns.values().stream().filter(h -> h.actor.equals(actor) && h.chatId.equals(chatId.trim()))
+                .forEach(h -> h.cancelled.set(true));
+        if (storageService != null) storageService.workspaces().delete(actor, chatId);
     }
 
     public Map<String, Object> cancelRun(TrustedAgentActor actor, String chatId, String runId) {
@@ -229,6 +242,21 @@ public class TianjiSiAgentChatService {
         String effectiveAgentKey = command.agentKey() != null && !command.agentKey().isBlank()
                 ? command.agentKey().trim()
                 : session.agentKey();
+        var observation = executionService.beginChat(actor, effectiveAgentKey, session.chatId(),
+                command.message() == null ? "" : command.message(), clientMessageId);
+        try {
+            processTurn(actor, session, command, outputStream, clientMessageId, effectiveAgentKey, observation);
+        } catch (RuntimeException | IOException failure) {
+            if (observation != null) observation.finish(TianjiSiAgentFlowExecutionService.terminalFailure(failure, false),
+                    null, "CHAT_ACCEPTANCE_FAILED");
+            throw failure;
+        }
+    }
+
+    private void processTurn(TrustedAgentActor actor, ChatSessionDetailVO session,
+                             SendChatMessageCommand command, OutputStream outputStream,
+                             String clientMessageId, String effectiveAgentKey,
+                             @Nullable TianjiObservedRun observation) throws IOException {
         List<String> effectiveKbIds = command.kbIds() != null ? sanitizeKbIds(command.kbIds()) : session.kbIds();
         String activeSkillKey = command.activeSkillKey() != null && !command.activeSkillKey().isBlank()
                 ? command.activeSkillKey().trim()
@@ -255,6 +283,10 @@ public class TianjiSiAgentChatService {
         String trimmedUserText = !rawText.isEmpty()
                 ? rawText
                 : (synthesizedTranscript != null ? synthesizedTranscript : "请分析并回答我上传的附件内容。");
+        if (observation != null && rawText.isEmpty()) {
+            observation.point("CONTEXT", "resolved_user_message", Map.of("userInput", trimmedUserText,
+                    "inputSource", synthesizedTranscript == null ? "ATTACHMENT" : "TRANSCRIPT"));
+        }
         ChatMessageVO userMessage = new ChatMessageVO(
                 userMessageId,
                 "user",
@@ -285,6 +317,8 @@ public class TianjiSiAgentChatService {
         Object writeLock = new Object();
 
         TianjiAgentStreamObserver observer = new TianjiAgentStreamObserver() {
+            @Override public TianjiObservedRun observation() { return observation; }
+
             @Override
             public void onRunStarted(
                     String runId,
@@ -401,6 +435,7 @@ public class TianjiSiAgentChatService {
                     updatedMessages);
             ChatSessionDetailVO saved = repository.updateState(actor, session.chatId(), nextState, Instant.now());
 
+            if (observation != null) observation.finish(finalStatus, result.answer(), null);
             Map<String, Object> finishedPayload = new LinkedHashMap<>();
             finishedPayload.put("chatId", saved.chatId());
             finishedPayload.put("title", saved.title());
@@ -411,8 +446,10 @@ public class TianjiSiAgentChatService {
             finishedPayload.put("durationMs", result.durationMs());
             writeSseFrame(outputStream, writeLock, "run_finished", finishedPayload);
         } catch (RuntimeException ex) {
-            log.warn("Chat turn execution failed chatId={} agentKey={} errorType={} msg={}",
-                    session.chatId(), effectiveAgentKey, ex.getClass().getSimpleName(), ex.getMessage());
+            if (observation != null) observation.finish(TianjiSiAgentFlowExecutionService.terminalFailure(ex, cancelledFlag.get()),
+                    null, "CHAT_EXECUTION_FAILED");
+            log.warn("Chat turn execution failed chatId={} agentKey={} errorType={}",
+                    session.chatId(), effectiveAgentKey, ex.getClass().getSimpleName());
             Map<String, Object> errPayload = new LinkedHashMap<>();
             errPayload.put("chatId", session.chatId());
             errPayload.put("runId", rootRunIdRef.get());

@@ -100,8 +100,12 @@ public class TianjiIntegratedRuntimeConfiguration {
             @Qualifier("tianjiIntegratedRestClient") RestClient restClient,
             TianjiIntegratedRuntimeProperties properties,
             ObjectProvider<ObjectMapper> objectMappers) {
+        var factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(Duration.ofSeconds(5));
+        // The Runner can queue for 15 seconds ahead of a bounded 60-second execution.
+        factory.setReadTimeout(Duration.ofSeconds(80));
         return new TianjiKataSandboxHttpClient(
-                restClient,
+                restClient.mutate().requestFactory(factory).build(),
                 properties,
                 objectMappers.getIfAvailable(ObjectMapper::new)
         );
@@ -156,7 +160,8 @@ public class TianjiIntegratedRuntimeConfiguration {
             @Qualifier("tianjiYuhengCapabilitiesHttpClient") YuhengCapabilitiesHttpClient yuhengCapabilitiesClient,
             @Qualifier("tianjiKataSandboxHttpClient") TianjiKataSandboxHttpClient sandboxClient,
             @Qualifier("tianjiAgentObjectStorageService") TianjiAgentObjectStorageService storageService,
-            @Qualifier("tianjiExtensionOnboardingService") TianjiExtensionOnboardingService onboardingService) {
+            @Qualifier("tianjiExtensionOnboardingService") TianjiExtensionOnboardingService onboardingService,
+            ObjectProvider<TianjiObservationService> observations) {
         ChatModel chatModel = yuhengSpringAiChatModel;
         return new TianjiSiAgentFlowExecutionService(
                 tianshuClient,
@@ -170,7 +175,8 @@ public class TianjiIntegratedRuntimeConfiguration {
                 yuhengCapabilitiesClient,
                 sandboxClient,
                 storageService,
-                onboardingService
+                onboardingService,
+                observations.getIfAvailable()
         );
     }
 

@@ -615,7 +615,12 @@ public final class AgentLedgerService {
 
     /** Atomically records the queued run and its first event; no model is called in this transaction. */
     public AgentRunDTO start(TrustedAgentActor actor, StartAgentRunCommand command) {
-        return start(actor, command, null);
+        return start(actor, command, null, UUID.randomUUID());
+    }
+
+    /** Accept only a server-allocated correlation identity, before any framework invocation. */
+    public AgentRunDTO startObserved(TrustedAgentActor actor, StartAgentRunCommand command, UUID allocatedRunId) {
+        return start(actor, command, null, Objects.requireNonNull(allocatedRunId, "allocatedRunId"));
     }
 
     /** Replays an existing legacy direct-start command without admitting a new run. */
@@ -636,10 +641,10 @@ public final class AgentLedgerService {
                 || !TransactionSynchronizationManager.hasResource(dataSource)) {
             throw new IllegalStateException("Linked Agent submission requires a verified service and its fence transaction");
         }
-        return start(actor, command.start(), command.link());
+        return start(actor, command.start(), command.link(), UUID.randomUUID());
     }
 
-    private AgentRunDTO start(TrustedAgentActor actor, StartAgentRunCommand command, AgentProcessLink processLink) {
+    private AgentRunDTO start(TrustedAgentActor actor, StartAgentRunCommand command, AgentProcessLink processLink, UUID allocatedRunId) {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(command, "command");
         String requestHash = processLink == null ? json.requestHash(command) : json.linkedRequestHash(command, processLink);
@@ -666,7 +671,7 @@ public final class AgentLedgerService {
             String snapshot = json.snapshot(definition.specification(), definition.hash(), policy, command, processLink);
             Instant now = now();
             if (processLink != null && !processLink.dispatchNotAfter().isAfter(now)) throw dispatchExpired();
-            String runId = UUID.randomUUID().toString();
+            String runId = allocatedRunId.toString();
             int inserted = repository.insertRun(actor, runId, command.definitionKey(), command.definitionVersion(),
                     command.idempotencyKey(), requestHash, command.sessionId(), command.correlationId(),
                     now.plus(policy.totalTimeout()), snapshot, 0L, now);

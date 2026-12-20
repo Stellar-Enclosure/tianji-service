@@ -5,12 +5,14 @@ import jakarta.validation.constraints.NotNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.lang.Nullable;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.validation.annotation.Validated;
 import top.egon.cola.component.agentflow.api.execution.AgentExecutionContextVO.ToolCallBoundary;
 import top.egon.cola.component.agentflow.api.execution.AgentExecutionContextVO.ToolCallRequestVO;
 import top.egon.cola.platform.tianji.agent.application.run.TianjiSiExecutionBundleService;
+import top.egon.cola.platform.tianji.agent.application.run.AgentRuntimeObservation;
 import top.egon.cola.platform.tianji.agent.domain.AgentLedgerException;
 import top.egon.cola.platform.tianji.agent.domain.AgentRunAuthorization;
 import top.egon.cola.platform.tianji.agent.domain.AgentRunLease;
@@ -118,6 +120,13 @@ public class AgentRuntimeToolExecutionService {
     public Map<String, Object> execute(@NotNull @Valid RuntimeExecutionMaterialVO material, @NotNull @Valid AgentRunLease lease,
                                         @NotNull @Valid ToolCallRequestVO request, @NotNull ToolCallBoundary boundary,
                                         @NotNull Runnable requireCurrent) {
+        return execute(material, lease, request, boundary, requireCurrent, UUID.randomUUID(), null);
+    }
+
+    public Map<String, Object> execute(@NotNull @Valid RuntimeExecutionMaterialVO material, @NotNull @Valid AgentRunLease lease,
+                                        @NotNull @Valid ToolCallRequestVO request, @NotNull ToolCallBoundary boundary,
+                                        @NotNull Runnable requireCurrent, @NotNull UUID callId,
+                                        @Nullable AgentRuntimeObservation.Call observation) {
         if (TransactionSynchronizationManager.isActualTransactionActive()) throw unavailable();
         requireCurrent.run();
         var run = material.authorization();
@@ -136,7 +145,7 @@ public class AgentRuntimeToolExecutionService {
         var deadline = earliest(request.deadline(), run.deadlineAt(), source.activeLease().expiresAt(), evidence.expiresAt());
         if (!deadline.isAfter(ledger.databaseNow())) throw unavailable();
         var arguments = selected.descriptor().input().values(request.arguments());
-        var call = new ToolCallVO(material, lease, selected, evidence, UUID.randomUUID(), arguments, deadline, boundary, requireCurrent);
+        var call = new ToolCallVO(material, lease, selected, evidence, callId, arguments, deadline, boundary, requireCurrent, observation);
         return request.write() ? write(call) : read(call);
     }
 
@@ -183,8 +192,10 @@ public class AgentRuntimeToolExecutionService {
         var request = receipt(call, null, deadline);
         var dispatched = inTransaction(() -> {
             var prepared = receipts.prepare(call.run().actor(), call.lease(), call.revision(), request, call.requireCurrent());
-            return receipts.markDispatched(call.run().actor(), call.lease(), call.revision(), call.callId(),
+            var marked = receipts.markDispatched(call.run().actor(), call.lease(), call.revision(), call.callId(),
                     prepared.getRevision(), null, call.requireCurrent());
+            if (call.observation() != null) call.observation().started(marked);
+            return marked;
         });
         ToolExecutionOutcome result;
         try {
@@ -195,8 +206,12 @@ public class AgentRuntimeToolExecutionService {
         }
         var terminal = readOutcome(result);
         requireToolAuthorization(call, null, deadline, ToolExecutionAuthorization.Boundary.DISPATCH);
-        inTransaction(() -> receipts.finish(call.run().actor(), call.lease(), call.revision(), call.callId(),
-                dispatched.getRevision(), null, terminal, call.requireCurrent()));
+        inTransaction(() -> {
+            var receipt = receipts.finish(call.run().actor(), call.lease(), call.revision(), call.callId(),
+                    dispatched.getRevision(), null, terminal, call.requireCurrent());
+            if (call.observation() != null) call.observation().finished(receipt);
+            return receipt;
+        });
         return modelOutput(result);
     }
 
@@ -210,9 +225,15 @@ public class AgentRuntimeToolExecutionService {
         var existing = actions.prepareRuntime(call.run(), call.lease(), action, call.descriptor(),
                 ledger.databaseNow().plus(identity.retention()), call.deadline());
         if ("APPLIED".equals(existing.state()) && call.descriptor().policy().risk() == Risk.IDEMPOTENT_WRITE) {
-            var replay = results.recordRuntimeStartResultAccess(new ToolResultAccessStore.StartResultAccessRequestVO(
-                    call.selected().binding(), call.lease(), call.descriptor(), action, call.callId()),
-                    call.deadline(), call.requireCurrent());
+            var request = new ToolResultAccessStore.StartResultAccessRequestVO(
+                    call.selected().binding(), call.lease(), call.descriptor(), action, call.callId());
+            var replay = call.observation() == null
+                    ? results.recordRuntimeStartResultAccess(request, call.deadline(), call.requireCurrent())
+                    : results.recordRuntimeStartResultAccess(request, call.deadline(), call.requireCurrent(), observed -> {
+                        call.observation().started(request.parametersSha256());
+                        call.observation().finished(new AgentRuntimeObservation.OutcomeVO(
+                                "SUCCEEDED", observed.sourceResultSha256(), null, null, null));
+                    });
             return call.boundary().verifyOutput(replay.sourceOutcome().output());
         }
         if ("PREPARED".equals(existing.state()) && call.descriptor().policy().risk() == Risk.IDEMPOTENT_WRITE) {
@@ -236,8 +257,11 @@ public class AgentRuntimeToolExecutionService {
             var dispatch = new RuntimeCallReceiptBO.DispatchVO(1, OrchestrationRequestDigests.hash(
                     List.of("TIANJI_RUNTIME_TOOL_DISPATCH_V2", UUID.randomUUID().toString()), Map.of()),
                     executor.actor().issuerFingerprint(), executor.actor().subjectId());
-            var dispatched = actions.dispatchRuntime(call.run(), call.lease(), call.revision(), action, call.descriptor(),
-                    prepared, dispatch, proof, call.requireCurrent());
+            var dispatched = call.observation() == null
+                    ? actions.dispatchRuntime(call.run(), call.lease(), call.revision(), action, call.descriptor(),
+                            prepared, dispatch, proof, call.requireCurrent())
+                    : actions.dispatchRuntime(call.run(), call.lease(), call.revision(), action, call.descriptor(),
+                            prepared, dispatch, proof, call.requireCurrent(), call.observation()::started);
             ToolExecutionOutcome result;
             try {
                 var observed = operation.start(deadline, call.boundary()::beforeSend);
@@ -251,7 +275,12 @@ public class AgentRuntimeToolExecutionService {
             } catch (RuntimeException failure) {
                 result = failure(Status.UNKNOWN, "RUNTIME_OUTCOME_UNKNOWN");
             }
-            actions.finishRuntime(call.run(), call.lease(), call.revision(), action, call.descriptor(), dispatched, result, call.requireCurrent());
+            if (call.observation() == null) {
+                actions.finishRuntime(call.run(), call.lease(), call.revision(), action, call.descriptor(), dispatched, result, call.requireCurrent());
+            } else {
+                actions.finishRuntime(call.run(), call.lease(), call.revision(), action, call.descriptor(), dispatched,
+                        result, call.requireCurrent(), call.observation()::finished);
+            }
             if (result.status() == Status.REJECTED) call.boundary().recordKnownNoEffect();
             return modelOutput(result);
         });
@@ -346,7 +375,8 @@ public class AgentRuntimeToolExecutionService {
 
     private record ToolCallVO(RuntimeExecutionMaterialVO material, AgentRunLease lease, SelectedToolVO selected,
                               ToolExecutionGrant.EvidenceVO evidence, UUID callId, Map<String, Object> arguments,
-                              Instant deadline, ToolCallBoundary boundary, Runnable requireCurrent) {
+                              Instant deadline, ToolCallBoundary boundary, Runnable requireCurrent,
+                              @Nullable AgentRuntimeObservation.Call observation) {
         AgentRunAuthorization.Request run() { return material.authorization(); }
         ToolDescriptor descriptor() { return selected.descriptor(); }
         long revision() { return material.run().revision(); }

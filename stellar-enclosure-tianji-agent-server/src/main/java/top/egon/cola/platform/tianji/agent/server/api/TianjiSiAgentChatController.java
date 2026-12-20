@@ -44,6 +44,8 @@ import top.egon.cola.platform.tianquan.jianshen.contract.permission.ResourceType
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.PermissionResource;
 import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.RequiresPermissions;
 
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiWorkspaceService.WorkspaceInventoryVO;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -126,6 +128,21 @@ public class TianjiSiAgentChatController {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(detail);
+    }
+
+    @Operation(operationId = "tianji.agent.chat.workspace", summary = "Inspect an owned coding workspace or one text file")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @PermissionResource(key = TianjiAgentPermissions.CHAT_WORKSPACE_API, type = ResourceType.API,
+            labelPage = "tianji.permissions", labelKey = "api.agent.chatWorkspace",
+            allowedPrincipals = {PermissionManifest.PrincipalType.USER},
+            oauthScopes = TianjiAgentPermissions.READ_SCOPE)
+    @RequiresPermissions(codes = TianjiAgentPermissions.READ)
+    @GetMapping("/{chatId}/workspace")
+    public ResponseEntity<WorkspaceInventoryVO> workspace(
+            @PathVariable("chatId") @NotBlank @Size(max = 128) String chatId,
+            @RequestParam(name = "path", required = false) @Size(min = 1, max = 240) String path) {
+        var actor = access.require(TianjiAgentPermissions.CHAT_WORKSPACE_API).actor();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(chatService.workspace(actor, chatId, path));
     }
 
     @Operation(operationId = "tianji.agent.chat.update", summary = "Update owned SI Agent chat session metadata")

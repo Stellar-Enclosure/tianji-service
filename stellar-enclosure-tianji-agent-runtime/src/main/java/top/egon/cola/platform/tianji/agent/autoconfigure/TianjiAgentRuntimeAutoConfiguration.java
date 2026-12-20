@@ -37,6 +37,7 @@ import top.egon.cola.component.agentflow.execution.DefaultAgentExecutor;
 import top.egon.cola.component.agentflow.runtime.AgentFlowFactory;
 import top.egon.cola.platform.tianji.agent.application.run.AgentRunDispatcher;
 import top.egon.cola.platform.tianji.agent.application.run.AgentRuntimeExecutionService;
+import top.egon.cola.platform.tianji.agent.application.run.AgentRuntimeObservation;
 import top.egon.cola.platform.tianji.agent.application.run.AgenticTemplateConverter;
 import top.egon.cola.platform.tianji.agent.application.run.AgenticTemplateConverterImpl;
 import top.egon.cola.platform.tianji.agent.application.run.TianjiSiExecutionBundleService;
@@ -126,7 +127,8 @@ public class TianjiAgentRuntimeAutoConfiguration {
             @Qualifier("agenticTemplateConverter") AgenticTemplateConverter templateConverter,
             @Qualifier("tianjiHostContextConverter") TianjiHostContextConverter hostConverter,
             @Qualifier("tianjiAgentControlExecutor") ScheduledThreadPoolExecutor control,
-            @Qualifier("tianjiRuntimeToolExecutionService") ObjectProvider<AgentRuntimeToolExecutionService> toolExecution) {
+            @Qualifier("tianjiRuntimeToolExecutionService") ObjectProvider<AgentRuntimeToolExecutionService> toolExecution,
+            ObjectProvider<AgentRuntimeObservation> observation) {
         if (!ledger.usesDataSource(dataSource)) throw new IllegalStateException("TIANJI_RUNTIME_DATA_SOURCE_MISMATCH");
         new AgentStorageVerifier(dataSource).verifyRuntimeStorage();
         String storeRef = flowProperties.session().storeRef();
@@ -143,7 +145,7 @@ public class TianjiAgentRuntimeAutoConfiguration {
         var tools = toolExecution.getIfAvailable();
         if (tools != null && !tools.usesLedger(ledger)) throw new IllegalStateException("TIANJI_RUNTIME_TOOL_LEDGER_MISMATCH");
         return new AgentRuntimeExecutionService(ledger, authorization, executor, hostConverter, control, receipts,
-                receiptTransaction, tools, frozenTemplates);
+                receiptTransaction, tools, frozenTemplates, observation.getIfAvailable());
     }
 
     @Bean("tianshuTemplateResolver")

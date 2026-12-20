@@ -65,6 +65,7 @@ public class TianjiCodeExecToolCallback implements ToolCallback {
     private final String parentRunId;
     private final int depth;
     private final TianjiAgentStreamObserver observer;
+    private final TianjiSandboxBudget budget;
 
     private final List<TianjiAgentToolTraceVO> traces = new CopyOnWriteArrayList<>();
     private final List<ArtifactViewVO> generatedArtifacts = new CopyOnWriteArrayList<>();
@@ -80,6 +81,22 @@ public class TianjiCodeExecToolCallback implements ToolCallback {
             @Nullable String parentRunId,
             int depth,
             TianjiAgentStreamObserver observer) {
+        this(sandboxClient, storageService, objectMapper, actor, chatId,
+                turnAttachments, runId, parentRunId, depth, observer, new TianjiSandboxBudget(50, 30));
+    }
+
+    TianjiCodeExecToolCallback(
+            TianjiKataSandboxHttpClient sandboxClient,
+            TianjiAgentObjectStorageService storageService,
+            ObjectMapper objectMapper,
+            TrustedAgentActor actor,
+            String chatId,
+            List<LoadedAttachmentVO> turnAttachments,
+            String runId,
+            @Nullable String parentRunId,
+            int depth,
+            TianjiAgentStreamObserver observer,
+            TianjiSandboxBudget budget) {
         this.sandboxClient = sandboxClient;
         this.storageService = storageService;
         this.objectMapper = objectMapper;
@@ -90,6 +107,7 @@ public class TianjiCodeExecToolCallback implements ToolCallback {
         this.parentRunId = parentRunId;
         this.depth = depth;
         this.observer = observer;
+        this.budget = budget;
     }
 
     @Override
@@ -131,12 +149,15 @@ public class TianjiCodeExecToolCallback implements ToolCallback {
                 null, 0, 0L, "RUNNING", List.of()));
 
         try {
+            TianjiWorkspaceService.ensureActive(observer::isCancelled);
+            budget.consume();
             List<SandboxInputFileVO> inputFiles = new ArrayList<>();
             for (LoadedAttachmentVO att : turnAttachments) {
                 inputFiles.add(new SandboxInputFileVO("input/" + att.meta().fileName(), att.bytes()));
             }
             SandboxExecutionResultVO res = sandboxClient.execute(new SandboxExecutionCommandVO(
-                    callId, language, code, null, List.of(), inputFiles, packages, 30));
+                    callId, language, code, null, List.of(), inputFiles, packages, budget.timeoutSeconds()));
+            TianjiWorkspaceService.ensureActive(observer::isCancelled);
 
             List<Map<String, Object>> artifactSummaries = new ArrayList<>();
             for (SandboxRawArtifactVO rawArt : res.artifacts()) {
@@ -152,7 +173,7 @@ public class TianjiCodeExecToolCallback implements ToolCallback {
             }
 
             long latency = System.currentTimeMillis() - start;
-            String status = res.exitCode() == 0 && !res.timedOut() ? "SUCCEEDED" : "FAILED";
+            String status = res.timedOut() ? "TIMED_OUT" : res.exitCode() == 0 ? "SUCCEEDED" : "FAILED";
             String summary = "exit=" + res.exitCode() + " kernel=" + res.kernel()
                     + (artifactSummaries.isEmpty() ? "" : (" artifacts=" + artifactSummaries.size()));
             TianjiAgentToolTraceVO finished = new TianjiAgentToolTraceVO(
@@ -162,6 +183,9 @@ public class TianjiCodeExecToolCallback implements ToolCallback {
             observer.onToolCallFinished(finished);
 
             Map<String, Object> out = new LinkedHashMap<>();
+            out.put("execId", res.execId());
+            out.put("durationMs", res.durationMs());
+            out.put("sandboxId", res.sandboxHost());
             out.put("exitCode", res.exitCode());
             out.put("timedOut", res.timedOut());
             out.put("kernel", res.kernel());
@@ -171,13 +195,15 @@ public class TianjiCodeExecToolCallback implements ToolCallback {
             return objectMapper.writeValueAsString(out);
         } catch (Exception ex) {
             long latency = System.currentTimeMillis() - start;
-            String msg = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
+            String codeName = ex instanceof TianjiWorkspaceService.WorkspaceException known
+                    ? known.code() : "SANDBOX_UNAVAILABLE";
+            String msg = "CANCELLED".equals(codeName) ? "CANCELLED" : "FAILED";
             TianjiAgentToolTraceVO failed = new TianjiAgentToolTraceVO(
                     callId, "SANDBOX", TOOL_NAME, "kata-clh:" + language, runId, parentRunId, depth, safeArgs,
-                    msg, 0, latency, "FAILED", List.of());
+                    codeName, 0, latency, msg, List.of());
             traces.add(failed);
             observer.onToolCallFinished(failed);
-            return "{\"error\":\"Sandbox execution failed: " + msg.replace("\"", "'") + "\"}";
+            return "{\"error\":\"Sandbox execution failed\",\"errorCode\":\"" + codeName + "\"}";
         }
     }
 

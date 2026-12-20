@@ -98,6 +98,7 @@ public final class TianjiProgressiveSkillTools {
     private final String parentRunId;
     private final int depth;
     private final TianjiAgentStreamObserver observer;
+    private final TianjiSandboxBudget budget;
 
     private final List<TianjiAgentToolTraceVO> traces = new CopyOnWriteArrayList<>();
     private final List<ArtifactViewVO> generatedArtifacts = new CopyOnWriteArrayList<>();
@@ -114,6 +115,23 @@ public final class TianjiProgressiveSkillTools {
             @Nullable String parentRunId,
             int depth,
             TianjiAgentStreamObserver observer) {
+        this(visibleSkills, sandboxClient, storageService, objectMapper, actor, chatId,
+                turnAttachments, runId, parentRunId, depth, observer, new TianjiSandboxBudget(50, 35));
+    }
+
+    TianjiProgressiveSkillTools(
+            List<ResolvedSkillBundleVO> visibleSkills,
+            @Nullable TianjiKataSandboxHttpClient sandboxClient,
+            @Nullable TianjiAgentObjectStorageService storageService,
+            ObjectMapper objectMapper,
+            TrustedAgentActor actor,
+            String chatId,
+            List<LoadedAttachmentVO> turnAttachments,
+            String runId,
+            @Nullable String parentRunId,
+            int depth,
+            TianjiAgentStreamObserver observer,
+            TianjiSandboxBudget budget) {
         Map<String, ResolvedSkillBundleVO> map = new LinkedHashMap<>();
         if (visibleSkills != null) {
             for (ResolvedSkillBundleVO s : visibleSkills) {
@@ -134,6 +152,7 @@ public final class TianjiProgressiveSkillTools {
         this.parentRunId = parentRunId;
         this.depth = depth;
         this.observer = observer;
+        this.budget = budget;
     }
 
     public List<ToolCallback> callbacks() {
@@ -327,6 +346,8 @@ public final class TianjiProgressiveSkillTools {
             }
 
             try {
+                TianjiWorkspaceService.ensureActive(observer::isCancelled);
+                budget.consume();
                 List<SandboxInputFileVO> stagedFiles = new ArrayList<>();
                 stagedFiles.add(new SandboxInputFileVO("SKILL.md", bundle.skillMarkdown().getBytes(StandardCharsets.UTF_8)));
                 for (SkillBundledFileVO f : bundle.files()) {
@@ -341,7 +362,8 @@ public final class TianjiProgressiveSkillTools {
 
                 String lang = scriptPath.endsWith(".sh") ? "bash" : "python";
                 SandboxExecutionResultVO res = sandboxClient.execute(new SandboxExecutionCommandVO(
-                        callId, lang, null, scriptPath, args, stagedFiles, packages, 35));
+                        callId, lang, null, scriptPath, args, stagedFiles, packages, budget.timeoutSeconds()));
+                TianjiWorkspaceService.ensureActive(observer::isCancelled);
 
                 List<Map<String, Object>> artifactSummaries = new ArrayList<>();
                 if (storageService != null) {
@@ -359,7 +381,7 @@ public final class TianjiProgressiveSkillTools {
                 }
 
                 long latency = System.currentTimeMillis() - start;
-                String status = res.exitCode() == 0 && !res.timedOut() ? "SUCCEEDED" : "FAILED";
+                String status = res.timedOut() ? "TIMED_OUT" : res.exitCode() == 0 ? "SUCCEEDED" : "FAILED";
                 TianjiAgentToolTraceVO done = new TianjiAgentToolTraceVO(
                         callId, "SANDBOX", TOOL_RUN_SKILL_SCRIPT, target, runId, parentRunId, depth, safeArgs,
                         "exit=" + res.exitCode() + " kernel=" + res.kernel(), artifactSummaries.size(), latency, status, List.of());
@@ -367,6 +389,9 @@ public final class TianjiProgressiveSkillTools {
                 observer.onToolCallFinished(done);
 
                 Map<String, Object> out = new LinkedHashMap<>();
+                out.put("execId", res.execId());
+                out.put("durationMs", res.durationMs());
+                out.put("sandboxId", res.sandboxHost());
                 out.put("exitCode", res.exitCode());
                 out.put("timedOut", res.timedOut());
                 out.put("kernel", res.kernel());
@@ -376,13 +401,15 @@ public final class TianjiProgressiveSkillTools {
                 return objectMapper.writeValueAsString(out);
             } catch (Exception ex) {
                 long latency = System.currentTimeMillis() - start;
-                String msg = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
+                String codeName = ex instanceof TianjiWorkspaceService.WorkspaceException known
+                        ? known.code() : "SANDBOX_UNAVAILABLE";
+                String msg = "CANCELLED".equals(codeName) ? "CANCELLED" : "FAILED";
                 TianjiAgentToolTraceVO fail = new TianjiAgentToolTraceVO(
                         callId, "SANDBOX", TOOL_RUN_SKILL_SCRIPT, target, runId, parentRunId, depth, safeArgs,
-                        msg, 0, latency, "FAILED", List.of());
+                        codeName, 0, latency, msg, List.of());
                 traces.add(fail);
                 observer.onToolCallFinished(fail);
-                return "{\"error\":\"Skill script execution failed: " + msg.replace("\"", "'") + "\"}";
+                return "{\"error\":\"Sandbox execution failed\",\"errorCode\":\"" + codeName + "\"}";
             }
         }
     }

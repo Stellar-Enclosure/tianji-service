@@ -6,6 +6,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.lang.Nullable;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.validation.annotation.Validated;
@@ -21,6 +22,7 @@ import top.egon.cola.component.agentflow.api.execution.AgentExecutionContextVO.M
 import top.egon.cola.component.agentflow.api.execution.AgentExecutionHandle;
 import top.egon.cola.component.agentflow.api.execution.AgentExecutionResult;
 import top.egon.cola.component.agentflow.api.execution.AgentExecutor;
+import top.egon.cola.component.common.trace.TraceContext;
 import top.egon.cola.platform.tianji.agent.application.context.TianjiHostContextBO;
 import top.egon.cola.platform.tianji.agent.application.context.TianjiHostContextConverter;
 import top.egon.cola.platform.tianji.agent.application.tool.AgentRuntimeToolExecutionService;
@@ -85,6 +87,8 @@ public class AgentRuntimeExecutionService {
     private final AgentRuntimeToolExecutionService tools;
     @Qualifier("tianjiFrozenTemplateBindings")
     private final FrozenTemplateBindings frozenTemplates;
+    @Nullable
+    private final AgentRuntimeObservation observation;
     private final String workerId = UUID.randomUUID().toString();
 
     public AgentRuntimeExecutionService(AgentLedgerService ledger, AgentRunAuthorization authorization, AgentExecutor executor,
@@ -98,6 +102,14 @@ public class AgentRuntimeExecutionService {
                                         AgentRuntimeCallReceiptStore receipts, TransactionTemplate receiptTransaction,
                                         AgentRuntimeToolExecutionService tools) {
         this(ledger, authorization, executor, contextMapper, control, receipts, receiptTransaction, tools, null);
+    }
+
+    public AgentRuntimeExecutionService(AgentLedgerService ledger, AgentRunAuthorization authorization, AgentExecutor executor,
+                                        TianjiHostContextConverter contextMapper, ScheduledThreadPoolExecutor control,
+                                        AgentRuntimeCallReceiptStore receipts, TransactionTemplate receiptTransaction,
+                                        AgentRuntimeToolExecutionService tools, FrozenTemplateBindings frozenTemplates) {
+        this(ledger, authorization, executor, contextMapper, control, receipts, receiptTransaction,
+                tools, frozenTemplates, null);
     }
 
     boolean usesLedger(AgentLedgerService candidate) { return ledger == candidate; }
@@ -205,10 +217,12 @@ public class AgentRuntimeExecutionService {
         TianjiSiExecutionBundleService.verifyFrozenBundle(actor, material.template(), material.siBundle());
         if (ADK_EXECUTOR_REF.equals(material.template().getExecutorRef()) && frozenTemplates == null) throw unavailable();
         if (!queued.deadlineAt().isAfter(ledger.databaseNow())) {
-            return ledger.expireDeadline(actor, query, queued.revision());
+            return observe(actor, material, ignored -> ledger.expireDeadline(actor, query, queued.revision()));
         }
         Decision beforeClaim = authorize(material, AgentRunAuthorization.Boundary.CLAIM);
-        if (beforeClaim == Decision.DENY) return ledger.suspendQueuedForAuthorization(actor, query, queued.revision());
+        if (beforeClaim == Decision.DENY) {
+            return observe(actor, material, ignored -> ledger.suspendQueuedForAuthorization(actor, query, queued.revision()));
+        }
         if (beforeClaim != Decision.ALLOW) throw unavailable();
 
         var claim = ledger.claimRuntimeV2(actor, query, queued.revision(), workerId, LEASE_DURATION);
@@ -219,13 +233,56 @@ public class AgentRuntimeExecutionService {
                 || !material.siBundle().equals(claimed.siBundle())) {
             throw revisionConflict();
         }
-        Decision afterClaim = authorize(claimed, AgentRunAuthorization.Boundary.MODEL);
-        if (afterClaim != Decision.ALLOW) return ledger.suspendForAuthorization(actor, claim.lease(), afterClaim);
-        return executeClaim(actor, query, claimed, claim);
+        return observe(actor, claimed, attempt -> {
+            Decision afterClaim = authorize(claimed, AgentRunAuthorization.Boundary.MODEL);
+            if (afterClaim != Decision.ALLOW) return ledger.suspendForAuthorization(actor, claim.lease(), afterClaim);
+            return executeClaim(actor, query, claimed, claim, attempt);
+        });
+    }
+
+    private AgentRunDTO observe(TrustedAgentActor actor, RuntimeExecutionMaterialVO material,
+                               java.util.function.Function<AgentRuntimeObservation.Attempt, AgentRunDTO> action) {
+        if (observation == null) return action.apply(null);
+        var trace = TraceContext.capture();
+        if (trace.traceId() == null) trace = TraceContext.root();
+        try (TraceContext.Scope ignored = trace.open()) {
+            return observeWithTrace(actor, material, action);
+        }
+    }
+
+    private AgentRunDTO observeWithTrace(TrustedAgentActor actor, RuntimeExecutionMaterialVO material,
+                                        java.util.function.Function<AgentRuntimeObservation.Attempt, AgentRunDTO> action) {
+        AgentRuntimeObservation.Attempt attempt = observation.begin(actor, material.run(), material.authorization());
+        if (attempt == null) throw unavailable();
+        AgentRunDTO result;
+        try {
+            result = action.apply(attempt);
+        } catch (RuntimeException failure) {
+            try {
+                attempt.finish("FAILED", null, failureCode(failure));
+            } catch (RuntimeException observationFailure) {
+                failure.addSuppressed(observationFailure);
+            }
+            throw failure;
+        }
+        String error = switch (result.status()) {
+            case FAILED -> AgentErrorCodeEnum.TIANJI_DEPENDENCY_UNAVAILABLE.name();
+            case TIMED_OUT -> AgentErrorCodeEnum.TIANJI_RUN_TIMED_OUT.name();
+            case CANCELLED -> "CANCELLED";
+            default -> null;
+        };
+        attempt.finish(result.status().name(), result.revision(), error);
+        return result;
+    }
+
+    private static String failureCode(RuntimeException failure) {
+        return failure instanceof AgentLedgerException ledgerFailure ? ledgerFailure.code().name()
+                : AgentErrorCodeEnum.TIANJI_DEPENDENCY_UNAVAILABLE.name();
     }
 
     private AgentRunDTO executeClaim(TrustedAgentActor actor, GetAgentRunQuery query,
-                                     RuntimeExecutionMaterialVO material, ClaimedAgentRun claim) {
+                                     RuntimeExecutionMaterialVO material, ClaimedAgentRun claim,
+                                     @Nullable AgentRuntimeObservation.Attempt attempt) {
         var cancellation = new CompletableFuture<Void>();
         var stop = new CompletableFuture<LeaseHeartbeat>();
         var scope = new ContextScopeVO("tianji-agent-runtime", Long.toString(actor.tenantId()), actor.identityFingerprint(),
@@ -244,7 +301,7 @@ public class AgentRuntimeExecutionService {
                     return new CallPermitVO(UUID.randomUUID().toString(), capability, scope.scopeHash(),
                             claim.run().revision(), null, deadline, cancellation::isDone,
                             (permit, currentPurpose) -> purpose.equals(currentPurpose));
-                }, request -> beginModelCall(actor, material, claim, scope, cancellation, request));
+                }, request -> beginModelCall(actor, material, claim, scope, cancellation, request, attempt));
         if (tools != null) {
             context.setToolCallHandler((request, boundary) -> {
                 if (!scope.equals(request.scope()) || !claim.run().runId().equals(request.executionId())
@@ -254,8 +311,22 @@ public class AgentRuntimeExecutionService {
                 Runnable current = () -> {
                     if (cancellation.isDone()) throw leaseLost();
                 };
-                current.run();
-                return tools.execute(material, ledger.renewRuntimeLease(actor, claim.lease(), LEASE_DURATION), request, boundary, current);
+                if (attempt == null) {
+                    current.run();
+                    return tools.execute(material, ledger.renewRuntimeLease(actor, claim.lease(), LEASE_DURATION), request, boundary, current);
+                }
+                UUID callId = UUID.randomUUID();
+                var observed = attempt.call(callId, RuntimeCallReceiptBO.Kind.TOOL, request.toolRef().key());
+                try {
+                    current.run();
+                    var output = tools.execute(material, ledger.renewRuntimeLease(actor, claim.lease(), LEASE_DURATION),
+                            request, boundary, current, callId, observed);
+                    observed.fallback("SUCCEEDED", null);
+                    return output;
+                } catch (RuntimeException failure) {
+                    observeCallFailure(observed, cancellation, failure);
+                    throw failure;
+                }
             });
         }
         var timer = control.scheduleWithFixedDelay(() -> checkLease(actor, claim, stop, cancellation),
@@ -313,31 +384,55 @@ public class AgentRuntimeExecutionService {
     }
 
     private ModelCall beginModelCall(TrustedAgentActor actor, RuntimeExecutionMaterialVO material, ClaimedAgentRun claim,
-                                    ContextScopeVO scope, CompletableFuture<Void> cancellation, ModelCallRequestVO request) {
+                                    ContextScopeVO scope, CompletableFuture<Void> cancellation, ModelCallRequestVO request,
+                                    @Nullable AgentRuntimeObservation.Attempt attempt) {
         if (!scope.equals(request.scope()) || !claim.run().runId().equals(request.executionId())
                 || !permitsModel(material, request.modelRef())) throw unavailable();
-        requireModelAuthorization(material);
-        var renewed = ledger.renewRuntimeLease(actor, claim.lease(), LEASE_DURATION);
-        Instant deadline = request.deadline().isBefore(renewed.expiresAt()) ? request.deadline() : renewed.expiresAt();
-        var call = new RuntimeCallReceiptBO().setTenantId(actor.tenantId()).setRunId(renewed.runId())
-                .setCallId(UUID.randomUUID()).setKind(RuntimeCallReceiptBO.Kind.MODEL).setOwner(actor)
-                .setLeaseEpoch(renewed.epoch()).setInputSha256(request.inputSha256())
-                .setContextMetadata(Map.of("modelRef", request.modelRef(), "sources", List.of())).setDeadlineAt(deadline);
-        Runnable verifyCurrent = () -> {
-            if (cancellation.isDone()) throw leaseLost();
-        };
-        long runRevision = claim.run().revision();
-        var dispatched = Objects.requireNonNull(receiptTransaction.execute(status -> {
-            var prepared = receipts.prepare(actor, renewed, runRevision, call, verifyCurrent);
-            return receipts.markDispatched(actor, renewed, runRevision, prepared.getCallId(), prepared.getRevision(), null, verifyCurrent);
-        }));
-        return outcome -> {
+        UUID callId = UUID.randomUUID();
+        var observed = attempt == null ? null : attempt.call(callId, RuntimeCallReceiptBO.Kind.MODEL, request.modelRef());
+        try {
             requireModelAuthorization(material);
-            var finalOutcome = new OutcomeVO(outcome.errorCode() == null ? State.SUCCEEDED : State.FAILED, outcome.resultSha256(),
-                    tokenCount(outcome.inputTokens()), tokenCount(outcome.outputTokens()), outcome.errorCode());
-            receiptTransaction.executeWithoutResult(status -> receipts.finish(actor, renewed, runRevision, dispatched.getCallId(),
-                    dispatched.getRevision(), null, finalOutcome, verifyCurrent));
-        };
+            var renewed = ledger.renewRuntimeLease(actor, claim.lease(), LEASE_DURATION);
+            Instant deadline = request.deadline().isBefore(renewed.expiresAt()) ? request.deadline() : renewed.expiresAt();
+            var call = new RuntimeCallReceiptBO().setTenantId(actor.tenantId()).setRunId(renewed.runId())
+                    .setCallId(callId).setKind(RuntimeCallReceiptBO.Kind.MODEL).setOwner(actor)
+                    .setLeaseEpoch(renewed.epoch()).setInputSha256(request.inputSha256())
+                    .setContextMetadata(Map.of("modelRef", request.modelRef(), "sources", List.of())).setDeadlineAt(deadline);
+            Runnable verifyCurrent = () -> {
+                if (cancellation.isDone()) throw leaseLost();
+            };
+            long runRevision = claim.run().revision();
+            var dispatched = Objects.requireNonNull(receiptTransaction.execute(status -> {
+                var prepared = receipts.prepare(actor, renewed, runRevision, call, verifyCurrent);
+                var marked = receipts.markDispatched(actor, renewed, runRevision, prepared.getCallId(), prepared.getRevision(), null, verifyCurrent);
+                if (observed != null) observed.started(marked);
+                return marked;
+            }));
+            return outcome -> {
+                requireModelAuthorization(material);
+                var finalOutcome = new OutcomeVO(outcome.errorCode() == null ? State.SUCCEEDED : State.FAILED, outcome.resultSha256(),
+                        tokenCount(outcome.inputTokens()), tokenCount(outcome.outputTokens()), outcome.errorCode());
+                receiptTransaction.executeWithoutResult(status -> {
+                    var finished = receipts.finish(actor, renewed, runRevision, dispatched.getCallId(),
+                            dispatched.getRevision(), null, finalOutcome, verifyCurrent);
+                    if (observed != null) observed.finished(finished);
+                });
+            };
+        } catch (RuntimeException failure) {
+            if (observed != null) observeCallFailure(observed, cancellation, failure);
+            throw failure;
+        }
+    }
+
+    private static void observeCallFailure(AgentRuntimeObservation.Call call, CompletableFuture<Void> cancellation,
+                                           RuntimeException failure) {
+        String code = failureCode(failure);
+        try {
+            call.fallback(cancellation.isDone() ? "UNKNOWN" :
+                    AgentErrorCodeEnum.TIANJI_PERMISSION_DENIED.name().equals(code) ? "REJECTED" : "FAILED", code);
+        } catch (RuntimeException observationFailure) {
+            failure.addSuppressed(observationFailure);
+        }
     }
 
     private void requireModelAuthorization(RuntimeExecutionMaterialVO material) {

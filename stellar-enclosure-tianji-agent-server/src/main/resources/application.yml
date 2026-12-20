@@ -50,7 +50,20 @@ egon:
             pool-size: ${DTP_REDIS_POOL_SIZE:16}
             min-idle-size: ${DTP_REDIS_MIN_IDLE_SIZE:4}
       transactional-outbox:
-        enabled: false
+        enabled: ${TIANJI_AGENT_OUTBOX_ENABLED:false}
+        storage:
+          type: JDBC
+          jdbc:
+            schema: tianji_agent
+          validate-schema: true
+        polling:
+          concurrency: 2
+          batch-size: 16
+        cleanup:
+          enabled: true
+          success-retention: 1d
+        retry:
+          max-attempts: 30
       id:
         enabled: false
       agent-flow:
@@ -87,6 +100,10 @@ egon:
 stellar:
   tianji:
     agent:
+      integrated-runtime:
+        coding-enabled: ${TIANJI_CODING_ENABLED:false}
+        observations-enabled: ${TIANJI_OBSERVATIONS_ENABLED:false}
+        observation-endpoint: ${TIANJI_OBSERVATION_ENDPOINT:http://tianxuan-service.ziwei-test.svc.cluster.local:8080/api/v1/tianxuan/agent-observations/events}
       runtime-v2:
         enabled: false
       legacy:

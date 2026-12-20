@@ -28,6 +28,7 @@ import top.egon.cola.platform.tianji.contract.agent.AgentErrorCodeEnum;
 import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeContext;
 import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeSqlHelper;
 
+import java.io.IOException;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
@@ -71,6 +72,7 @@ public class TianjiAgentObjectStorageService implements DisposableBean {
     @Nullable
     private final S3Client s3Client;
     private final String s3Bucket;
+    private final TianjiWorkspaceService workspaces;
 
     private final Map<String, byte[]> inlineBlobs = new ConcurrentHashMap<>();
     private final Map<String, StoredAssetMetaVO> inlineMetadata = new ConcurrentHashMap<>();
@@ -127,6 +129,7 @@ public class TianjiAgentObjectStorageService implements DisposableBean {
             this.s3Client = null;
             log.info("Initialized TianjiAgentObjectStorageService in INLINE mode");
         }
+        this.workspaces = new TianjiWorkspaceService(jdbc, this, this.objectMapper);
     }
 
     @Override
@@ -457,6 +460,72 @@ public class TianjiAgentObjectStorageService implements DisposableBean {
             }
         }
         return true;
+    }
+
+    public TianjiWorkspaceService workspaces() {
+        return workspaces;
+    }
+
+    TianjiWorkspaceService.SnapshotRefVO storeWorkspaceSnapshot(TrustedAgentActor actor, String chatId, byte[] bytes) {
+        requireWorkspaceStorage();
+        var reference = new TianjiWorkspaceService.SnapshotRefVO(
+                UUID.randomUUID().toString().replace("-", ""), sha256Hex(bytes), bytes.length);
+        putRawObject(workspaceKey(actor, chatId, reference), "application/json", bytes);
+        return reference;
+    }
+
+    byte[] loadWorkspaceSnapshot(TrustedAgentActor actor, String chatId,
+                                 TianjiWorkspaceService.SnapshotRefVO reference) {
+        requireWorkspaceStorage();
+        String key = workspaceKey(actor, chatId, reference);
+        byte[] data;
+        if (s3Client == null) {
+            data = getRawObject(key);
+        } else {
+            // Do not allocate unbounded response buffers for untrusted or corrupted objects.
+            try (var stream = s3Client.getObject(GetObjectRequest.builder().bucket(s3Bucket).key(key).build())) {
+                Long length = stream.response().contentLength();
+                if (length == null || length != reference.sizeBytes()) {
+                    throw new IllegalStateException("Workspace snapshot length mismatch");
+                }
+                data = stream.readNBytes(reference.sizeBytes() + 1);
+            } catch (IOException failure) {
+                throw new IllegalStateException("Workspace snapshot read failed", failure);
+            }
+        }
+        if (data.length != reference.sizeBytes() || !sha256Hex(data).equals(reference.sha256())) {
+            throw new IllegalStateException("Workspace snapshot integrity check failed");
+        }
+        return data;
+    }
+
+    void deleteWorkspaceSnapshot(TrustedAgentActor actor, String chatId,
+                                 TianjiWorkspaceService.SnapshotRefVO reference) {
+        requireWorkspaceStorage();
+        String key = workspaceKey(actor, chatId, reference);
+        if (s3Client == null) {
+            inlineBlobs.remove(key);
+        } else {
+            // The workspace tombstone retains the reference if deletion fails.
+            s3Client.deleteObject(DeleteObjectRequest.builder().bucket(s3Bucket).key(key).build());
+        }
+    }
+
+    private void requireWorkspaceStorage() {
+        if ("S3".equalsIgnoreCase(properties.getStorageMode()) && s3Client == null) {
+            throw new IllegalStateException("Workspace object storage is unavailable");
+        }
+    }
+
+    private static String workspaceKey(TrustedAgentActor actor, String chatId,
+                                       TianjiWorkspaceService.SnapshotRefVO reference) {
+        Objects.requireNonNull(actor, "actor");
+        Objects.requireNonNull(reference, "snapshot reference");
+        if (chatId == null || !chatId.matches("[A-Za-z0-9_-]{1,128}")) {
+            throw new IllegalArgumentException("Invalid workspace chat identifier");
+        }
+        return "agent-workspaces/" + actor.tenantId() + "/" + actor.identityFingerprint() + "/"
+                + sha256Hex(chatId.getBytes(StandardCharsets.UTF_8)) + "/" + reference.snapshotId() + ".json";
     }
 
     private void putRawObject(String objectKey, String mimeType, byte[] bytes) {

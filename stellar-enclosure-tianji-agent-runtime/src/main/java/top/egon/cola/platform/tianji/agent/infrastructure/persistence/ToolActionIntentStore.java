@@ -99,12 +99,19 @@ public final class ToolActionIntentStore {
                                                 ToolActionRequest action, ToolDescriptor descriptor, RuntimeCallReceiptBO prepared,
                                                 RuntimeCallReceiptBO.DispatchVO dispatch, ApprovedObservation approval,
                                                 Runnable verifyLocalPermit) {
+        return dispatchRuntime(run, lease, runRevision, action, descriptor, prepared, dispatch, approval, verifyLocalPermit, null);
+    }
+
+    public RuntimeCallReceiptBO dispatchRuntime(AgentRunAuthorization.Request run, AgentRunLease lease, long runRevision,
+                                                ToolActionRequest action, ToolDescriptor descriptor, RuntimeCallReceiptBO prepared,
+                                                RuntimeCallReceiptBO.DispatchVO dispatch, ApprovedObservation approval,
+                                                Runnable verifyLocalPermit, java.util.function.Consumer<RuntimeCallReceiptBO> observe) {
         requireRuntimeCall(run, lease, action, descriptor, prepared, RuntimeCallReceiptBO.State.PREPARED);
         if (dispatch == null || (descriptor.policy().risk() == ToolPolicy.Risk.APPROVAL_REQUIRED) != (approval != null)) throw invalid();
         var window = authorize(run, lease, action, descriptor, ToolExecutionAuthorization.Boundary.DISPATCH, prepared);
         return transact(window, () -> {
             requireRuntimeAuthorization(run);
-            return runtimeCalls().markDispatched(run.actor(), lease, runRevision, prepared.getCallId(),
+            var recorded = runtimeCalls().markDispatched(run.actor(), lease, runRevision, prepared.getCallId(),
                 prepared.getRevision(), dispatch, localPermit(window, verifyLocalPermit), actual -> {
                     requireRuntimeCall(run, lease, action, descriptor, actual, RuntimeCallReceiptBO.State.DISPATCHED);
                     requireSameCallCapability(prepared, actual);
@@ -119,6 +126,8 @@ public final class ToolActionIntentStore {
                         intents.beginApprovedWrite(locked, approval, exactDispatch, actual.getDispatchedAt(), window.deadlineAt());
                     }
                 });
+            if (observe != null) observe.accept(recorded);
+            return recorded;
         });
     }
 
@@ -126,6 +135,13 @@ public final class ToolActionIntentStore {
     public RuntimeCallReceiptBO finishRuntime(AgentRunAuthorization.Request run, AgentRunLease lease, long runRevision,
                                               ToolActionRequest action, ToolDescriptor descriptor, RuntimeCallReceiptBO dispatched,
                                               ToolExecutionOutcome result, Runnable verifyLocalPermit) {
+        return finishRuntime(run, lease, runRevision, action, descriptor, dispatched, result, verifyLocalPermit, null);
+    }
+
+    public RuntimeCallReceiptBO finishRuntime(AgentRunAuthorization.Request run, AgentRunLease lease, long runRevision,
+                                              ToolActionRequest action, ToolDescriptor descriptor, RuntimeCallReceiptBO dispatched,
+                                              ToolExecutionOutcome result, Runnable verifyLocalPermit,
+                                              java.util.function.Consumer<RuntimeCallReceiptBO> observe) {
         requireRuntimeCall(run, lease, action, descriptor, dispatched, RuntimeCallReceiptBO.State.DISPATCHED);
         if (dispatched.getDispatch() == null || result == null || result.actualCost() != null) throw invalid();
         var outcome = result.validated(descriptor);
@@ -141,7 +157,7 @@ public final class ToolActionIntentStore {
         var window = authorize(run, lease, action, descriptor, ToolExecutionAuthorization.Boundary.DISPATCH, dispatched);
         return transact(window, () -> {
             requireRuntimeAuthorization(run);
-            return runtimeCalls().finish(run.actor(), lease, runRevision, dispatched.getCallId(),
+            var recorded = runtimeCalls().finish(run.actor(), lease, runRevision, dispatched.getCallId(),
                 dispatched.getRevision(), dispatched.getDispatch(), technical, localPermit(window, verifyLocalPermit), actual -> {
                     requireRuntimeCall(run, lease, action, descriptor, actual, RuntimeCallReceiptBO.State.DISPATCHED);
                     requireSameCallCapability(dispatched, actual);
@@ -153,6 +169,8 @@ public final class ToolActionIntentStore {
                         intents.completeWrite(row, outcome, finishedAt, window.deadlineAt());
                     }
                 });
+            if (observe != null) observe.accept(recorded);
+            return recorded;
         });
     }
 

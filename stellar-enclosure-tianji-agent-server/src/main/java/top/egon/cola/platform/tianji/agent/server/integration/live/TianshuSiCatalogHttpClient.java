@@ -242,7 +242,9 @@ public class TianshuSiCatalogHttpClient {
                 visibleSkillBundles,
                 dynamicVisibleMcps,
                 maxTokens,
-                temperature));
+                temperature,
+                specJson == null || !spec.hasNonNull("modelKey")
+                        ? TianjiSandboxPolicyVO.DISABLED : TianjiSandboxPolicyVO.read(spec)));
     }
 
     /**
@@ -360,7 +362,7 @@ public class TianshuSiCatalogHttpClient {
             records.forEach(out::add);
             return List.copyOf(out);
         } catch (Exception ex) {
-            log.warn("Tianshu listMyShareRequests failed tenant={} user={} msg={}", tenantId, applicantUserId, ex.getMessage());
+            log.warn("Tianshu listMyShareRequests failed tenant={} user={} errorType={}", tenantId, applicantUserId, ex.getClass().getSimpleName());
             return List.of();
         }
     }
@@ -731,8 +733,8 @@ public class TianshuSiCatalogHttpClient {
             }
             return List.of();
         } catch (Exception ex) {
-            log.debug("Tianshu /resources/visible fallback triggered tenant={} kind={} msg={}",
-                    tenantId, kind, ex.getMessage());
+            log.debug("Tianshu /resources/visible fallback triggered tenant={} kind={} errorType={}",
+                    tenantId, kind, ex.getClass().getSimpleName());
             return List.of();
         }
     }
@@ -783,8 +785,8 @@ public class TianshuSiCatalogHttpClient {
             items.forEach(list::add);
             return list;
         } catch (Exception ex) {
-            log.warn("Tianshu SI catalog query failed tenant={} kind={} env={} errorType={} msg={}",
-                    tenantId, kind, envCode, ex.getClass().getSimpleName(), ex.getMessage());
+            log.warn("Tianshu SI catalog query failed tenant={} kind={} env={} errorType={}",
+                    tenantId, kind, envCode, ex.getClass().getSimpleName());
             return List.of();
         }
     }
@@ -807,7 +809,7 @@ public class TianshuSiCatalogHttpClient {
             return Optional.of(data);
         } catch (Exception ex) {
             log.debug("Tianshu SI version fetch failed resourceId={} versionNo={} error={}",
-                    resourceId, versionNo, ex.getMessage());
+                    resourceId, versionNo, ex.getClass().getSimpleName());
             return Optional.empty();
         }
     }
@@ -1004,7 +1006,16 @@ public class TianshuSiCatalogHttpClient {
             List<ResolvedSkillBundleVO> visibleSkillBundles,
             List<ResolvedSiMcpServerVO> dynamicVisibleMcps,
             int maxTokens,
-            double temperature) {
+            double temperature,
+            TianjiSandboxPolicyVO sandbox) {
+
+        public ResolvedSiAgentVO(SiAgentSummaryVO agent, String composedSystemInstruction,
+                                 List<ResolvedSnippetVO> resolvedPrompts, List<ResolvedSnippetVO> resolvedSkills,
+                                 List<ResolvedSkillBundleVO> visibleSkillBundles, List<ResolvedSiMcpServerVO> dynamicVisibleMcps,
+                                 int maxTokens, double temperature) {
+            this(agent, composedSystemInstruction, resolvedPrompts, resolvedSkills, visibleSkillBundles,
+                    dynamicVisibleMcps, maxTokens, temperature, TianjiSandboxPolicyVO.INHERIT);
+        }
 
         public ResolvedSiAgentVO(
                 SiAgentSummaryVO agent,

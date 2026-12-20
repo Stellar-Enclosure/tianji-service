@@ -75,6 +75,12 @@ public final class ToolResultAccessStore {
 
     public RuntimeRecordedAccessVO recordRuntimeStartResultAccess(StartResultAccessRequestVO request, Instant dispatchDeadline,
                                                                   Runnable requireCurrent) {
+        return recordRuntimeStartResultAccess(request, dispatchDeadline, requireCurrent, null);
+    }
+
+    public RuntimeRecordedAccessVO recordRuntimeStartResultAccess(StartResultAccessRequestVO request, Instant dispatchDeadline,
+                                                                  Runnable requireCurrent,
+                                                                  java.util.function.Consumer<RuntimeRecordedAccessVO> observe) {
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("Tool result access requires its own transaction");
         }
@@ -110,11 +116,15 @@ public final class ToolResultAccessStore {
                     || !evidence.grantId().equals(audit.grantId()) || audit.checkedAt().isBefore(started)
                     || audit.checkedAt().isAfter(clock.instant()) || audit.expiresAt().isBefore(deadline)
                     || audit.expiresAt().isAfter(evidence.expiresAt())) throw unavailable();
-            var result = Objects.requireNonNull(transaction.execute(status -> accesses.recordRuntimeStartResultAccess(
-                    request, scope.runRevision(), evidence, audit, window, () -> {
-                        checkDisclosureWindow(window);
-                        requireCurrent.run();
-                    })));
+            var result = Objects.requireNonNull(transaction.execute(status -> {
+                var recorded = accesses.recordRuntimeStartResultAccess(
+                        request, scope.runRevision(), evidence, audit, window, () -> {
+                            checkDisclosureWindow(window);
+                            requireCurrent.run();
+                        });
+                if (observe != null) observe.accept(recorded);
+                return recorded;
+            }));
             checkDisclosureWindow(window);
             requireCurrent.run();
             return result;
