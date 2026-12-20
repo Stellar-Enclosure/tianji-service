@@ -123,7 +123,7 @@ public class TianjiSiAgentChatService {
                             msg.messageId(), msg.role(), msg.content(), msg.clientMessageId(), msg.runId(),
                             msg.agentKey(), msg.agentDisplayName(), msg.agentVersion(), msg.modelName(),
                             msg.activeSkillKey(), atts, msg.toolCalls(), msg.citations(), msg.searchEntryPointHtml(),
-                            msg.installProposals(), arts, msg.usage(), msg.status(), msg.createdAt());
+                            msg.installProposals(), arts, msg.usage(), msg.status(), msg.createdAt(), msg.ragExecution());
                 })
                 .toList();
         return new ChatSessionDetailVO(
@@ -402,7 +402,7 @@ public class TianjiSiAgentChatService {
                             null,
                             session.chatId(),
                             activeSkillKey,
-                            loadedAttachments),
+                            loadedAttachments, command.orchestrationMode(), command.searchMode()),
                     observer);
 
             String finalStatus = cancelledFlag.get() ? "CANCELLED" : result.status();
@@ -425,7 +425,7 @@ public class TianjiSiAgentChatService {
                     result.artifacts(),
                     result.usage(),
                     finalStatus,
-                    Instant.now());
+                    Instant.now(), result.ragExecution());
 
             List<ChatMessageVO> updatedMessages = appendBoundedMessages(session.messages(), userMessage, assistantMessage);
             ChatStateRecordVO nextState = new ChatStateRecordVO(
@@ -444,6 +444,7 @@ public class TianjiSiAgentChatService {
             finishedPayload.put("userMessage", userMessage);
             finishedPayload.put("message", assistantMessage);
             finishedPayload.put("durationMs", result.durationMs());
+            finishedPayload.put("ragExecution", result.ragExecution());
             writeSseFrame(outputStream, writeLock, "run_finished", finishedPayload);
         } catch (RuntimeException ex) {
             if (observation != null) observation.finish(TianjiSiAgentFlowExecutionService.terminalFailure(ex, cancelledFlag.get()),
@@ -453,7 +454,8 @@ public class TianjiSiAgentChatService {
             Map<String, Object> errPayload = new LinkedHashMap<>();
             errPayload.put("chatId", session.chatId());
             errPayload.put("runId", rootRunIdRef.get());
-            errPayload.put("code", "CHAT_EXECUTION_FAILED");
+            errPayload.put("code", ex instanceof top.egon.cola.component.common.core.exception.CommonException common
+                    && common.getStatus().startsWith("RAG_") ? common.getStatus() : "CHAT_EXECUTION_FAILED");
             errPayload.put("message", safeClientErrorMessage(ex));
             writeSseFrame(outputStream, writeLock, "error", errPayload);
         } finally {
@@ -507,6 +509,7 @@ public class TianjiSiAgentChatService {
         finished.put("status", assistantMsg.status());
         finished.put("idempotentReplay", true);
         finished.put("message", assistantMsg);
+        finished.put("ragExecution", assistantMsg.ragExecution());
         writeSseFrame(out, lock, "run_finished", finished);
     }
 
@@ -559,6 +562,14 @@ public class TianjiSiAgentChatService {
     }
 
     private static String safeClientErrorMessage(RuntimeException ex) {
+        if (ex instanceof top.egon.cola.component.common.core.exception.CommonException common) {
+            return switch (common.getStatus()) {
+                case "RAG_ACCESS_DENIED", "RAG_USER_AUTHORIZATION_REQUIRED" -> "当前身份无权检索知识库，请重新登录或联系管理员。";
+                case "RAG_EVIDENCE_CHANGED" -> "引用来源或访问权限已变化，请重新提问。";
+                case "RAG_EVIDENCE_VALIDATION_FAILED", "RAG_RETRIEVAL_FAILED" -> "知识检索暂不可用，请稍后重试。";
+                default -> "知识检索响应异常，请稍后重试。";
+            };
+        }
         if (ex instanceof AgentLedgerException ledgerEx && ledgerEx.code() == AgentErrorCodeEnum.TIANJI_RESOURCE_NOT_FOUND) {
             return "所选智能体未发布或不存在，请检查天枢超级智能目录。";
         }
@@ -590,7 +601,14 @@ public class TianjiSiAgentChatService {
             @Nullable List<String> kbIds,
             @Nullable Boolean enableRag,
             @Nullable @Size(max = 10) List<String> attachmentIds,
-            @Nullable @Size(max = 128) String activeSkillKey) {
+            @Nullable @Size(max = 128) String activeSkillKey,
+            @Nullable @jakarta.validation.constraints.Pattern(regexp = "WORKFLOW|AGENTIC|AUTO") String orchestrationMode,
+            @Nullable @jakarta.validation.constraints.Pattern(regexp = "HYBRID|VECTOR|KEYWORD") String searchMode) {
+
+        public SendChatMessageCommand(String clientMessageId, String message, String agentKey, List<String> kbIds,
+                Boolean enableRag, List<String> attachmentIds, String activeSkillKey) {
+            this(clientMessageId, message, agentKey, kbIds, enableRag, attachmentIds, activeSkillKey, null, null);
+        }
 
         public SendChatMessageCommand(
                 @Nullable String clientMessageId,

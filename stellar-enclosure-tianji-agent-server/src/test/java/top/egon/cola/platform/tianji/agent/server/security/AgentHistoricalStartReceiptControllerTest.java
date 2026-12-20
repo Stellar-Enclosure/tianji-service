@@ -111,7 +111,7 @@ class AgentHistoricalStartReceiptControllerTest {
         new WebApplicationContextRunner()
                 .withUserConfiguration(TianjiAgentServerApplication.class, TianjiProtectedHistoricalStartReceiptConfiguration.class)
                 .withPropertyValues("spring.autoconfigure.exclude=org.redisson.spring.starter.RedissonAutoConfigurationV4",
-                        "egon.cola.component.id.enabled=false",
+                        "egon.cola.component.id.enabled=false", "egon.cola.component.dtp.enabled=false", "egon.cola.component.cache.enabled=false",
                         "egon.cola.platform.tianquan.shoubing.register-filter=false",
                         "egon.cola.platform.tianquan.jianshen.register-filter=false")
                 .run(context -> {

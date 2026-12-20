@@ -295,7 +295,7 @@ public class TianjiSiAgentChatRepository {
                             msg.messageId(), msg.role(), msg.content(), msg.clientMessageId(), msg.runId(),
                             msg.agentKey(), msg.agentDisplayName(), msg.agentVersion(), msg.modelName(),
                             msg.activeSkillKey(), atts, msg.toolCalls(), msg.citations(), msg.searchEntryPointHtml(),
-                            msg.installProposals(), arts, msg.usage(), msg.status(), msg.createdAt());
+                            msg.installProposals(), arts, msg.usage(), msg.status(), msg.createdAt(), msg.ragExecution());
                 })
                 .toList();
         return new ChatStateRecordVO(state.title(), state.agentKey(), state.kbIds(), compacted);
@@ -391,7 +391,8 @@ public class TianjiSiAgentChatRepository {
             List<ArtifactViewVO> artifacts,
             @Nullable TokenUsageVO usage,
             String status,
-            Instant createdAt) {
+            Instant createdAt,
+            TianjiRagExecutionVO ragExecution) {
 
         public ChatMessageVO {
             attachments = attachments == null ? List.of() : List.copyOf(attachments);
@@ -399,6 +400,16 @@ public class TianjiSiAgentChatRepository {
             citations = citations == null ? List.of() : List.copyOf(citations);
             installProposals = installProposals == null ? List.of() : List.copyOf(installProposals);
             artifacts = artifacts == null ? List.of() : List.copyOf(artifacts);
+        }
+
+        public ChatMessageVO(String messageId, String role, String content, String clientMessageId, String runId,
+                String agentKey, String displayName, Long agentVersion, String modelName, String activeSkillKey,
+                List<AttachmentViewVO> attachments, List<TianjiAgentToolTraceVO> tools, List<YaoguangHitVO> citations,
+                String searchEntryPointHtml, List<InstallProposalVO> proposals, List<ArtifactViewVO> artifacts,
+                TokenUsageVO usage, String status, Instant createdAt) {
+            this(messageId, role, content, clientMessageId, runId, agentKey, displayName, agentVersion, modelName,
+                    activeSkillKey, attachments, tools, citations, searchEntryPointHtml, proposals, artifacts,
+                    usage, status, createdAt, null);
         }
 
         public ChatMessageVO(

@@ -10,7 +10,7 @@ Tianji is the business process and intelligent orchestration platform for Stella
 - `stellar-enclosure-tianji-agent-server`: Spring Boot host and disabled-by-default Agent HTTP/SSE adapter.
 - `stellar-enclosure-tianji-process-server`: isolated Flowable 8 BPMN/CMMN/DMN host, single-database JDBC Outbox and disabled-by-default process API.
 
-The selected dependency line is Java 25, Spring Boot 4.1.2, Spring AI 2.0.2, Google ADK 1.13.0 and Flowable OSS 8.0.0. The Agent runtime uses Agent Flow `0.0.2-SNAPSHOT`, and the Process Server uses the JDBC Outbox `0.0.2-SNAPSHOT`; until those artifacts are published, build them together with the Components source repository. Contract and client modules do not depend on either engine or an AI framework; the Process Server does not depend on the Agent runtime.
+The selected dependency line is Java 25, Spring Boot 4.1.2, Spring AI 2.0.2, Google ADK 1.13.0 and Flowable OSS 8.0.0. The Agent runtime uses Agent Flow `0.0.3`, and the Process Server uses the JDBC Outbox `0.0.2-SNAPSHOT`; until those artifacts are published, build them together with the Components source repository. Contract and client modules do not depend on either engine or an AI framework; the Process Server does not depend on the Agent runtime.
 
 The client uses JDK `HttpClient` and Jackson 3. Construct `HttpAgentClient` with a service URI, a client configured with `Redirect.NEVER`, a supplier of the current access token, a request timeout and a bounded event-stream reconnect policy. It sends writes once, limits JSON responses and resumes SSE using the last delivered persisted sequence. A subscriber controls demand and may cancel its subscription without cancelling the Agent run. A `stream.complete` frame closes a terminal stream; a planned `stream.reconnect` rotates the connection without treating it as a failed run; an expired cursor is reported as `TIANJI_EVENT_CURSOR_EXPIRED`. Error bodies and access tokens are not retained in client exceptions. The client has been tested against local HTTP stubs; real deployment integration remains to be verified.
 
@@ -628,3 +628,33 @@ The new Process dispatch-store integration test needs another independently crea
 The Inbox reception integration test uses a different empty loopback database through `-Dtianji.process.inbox.postgres.test.url`. It contains the V5-to-V6 upgrade/checksum, early-event, 20-concurrent-replay, conflicting payload/revision, producer-issuer isolation, received-response replay, transaction-ownership and schema-drift scenarios. Without that explicitly provisioned database it is skipped; SQL, catalog-expression rendering and concurrency are not established by compilation or the producer-registry unit tests.
 
 Real model providers, MCP, full service execution and process engines require separate integration and acceptance work.
+
+
+### Published RAG execution policies
+
+SI Agent publications may include `ragPolicy`. Tianji reads that policy from the fixed published version.
+The optional request fields `orchestrationMode` (`WORKFLOW`, `AGENTIC`, `AUTO`) and `searchMode`
+(`HYBRID`, `VECTOR`, `KEYWORD`) select an execution strategy within the publication's budgets.
+A publication with a RAG policy enables the knowledge tool. A caller can disable RAG.
+Older publications retain their capability-based tool behavior.
+
+`WORKFLOW` performs one authorized search before model generation. `AGENTIC` uses the existing
+Agent Flow tool loop for model-directed searches. `AUTO` provides initial evidence and lets that
+same loop perform focused supplementary searches. The shared RAG Starter `0.0.2` supplies follow-up
+query rewriting and citation parsing. Agent Flow's RunConfig bounds model calls. Tianji also shares
+retrieval, model and evidence budgets across delegated Agents, reuses duplicate-query results,
+checks cancellation and reports actual execution through `ragExecution` in results, SSE and stored messages.
+
+For a USER run, Tianji captures the verified user credential for the current turn and sends it only
+to Yaoguang in `X-Egon-Rag-User-Authorization`, alongside the service credential and tenant context.
+The turn discards it at completion. It is never added to commands, chat state, observation metadata or logs.
+A production client rejects USER retrieval without the current user credential.
+Sources carry document revision and content hash. Before delivering the answer, Tianji asks Yaoguang
+to revalidate every knowledge source. Invalid or revoked sources stop delivery.
+Final citation numbers follow their order in the answer and are persisted with that normalized answer.
+
+Focused checks run with `ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS=false ./mvnw -B -ntp -pl
+stellar-enclosure-tianji-agent-server -am -Dtest=TianjiRagPolicyAndToolsTest,TianjiSiAgentFlowExecutionServiceTest,TianjiAgenticFlowAndChatServiceTest
+-Dsurefire.failIfNoSpecifiedTests=false test`. Full local verification uses
+`ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS=false ./mvnw -B -ntp clean verify`.
+PostgreSQL tests retain their existing opt-in environment requirements.

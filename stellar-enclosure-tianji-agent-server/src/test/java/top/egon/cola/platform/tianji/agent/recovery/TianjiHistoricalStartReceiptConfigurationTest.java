@@ -73,7 +73,7 @@ class TianjiHistoricalStartReceiptConfigurationTest {
         var fixture = new Fixture();
         new ApplicationContextRunner().withUserConfiguration(TianjiAgentServerApplication.class)
                 .withPropertyValues("spring.autoconfigure.exclude=org.redisson.spring.starter.RedissonAutoConfigurationV4",
-                        "egon.cola.component.id.enabled=false")
+                        "egon.cola.component.id.enabled=false", "egon.cola.component.dtp.enabled=false", "egon.cola.component.cache.enabled=false")
                 .withBean(BINDING, HistoricalStartReceiptBinding.class, fixture::binding)
                 .run(context -> assertThat(context).hasNotFailed().doesNotHaveBean(HistoricalStartReceiptHost.class)
                         .doesNotHaveBean("webServerFactory"));

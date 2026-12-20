@@ -85,7 +85,7 @@ public class TianjiSiAgentExecutionController {
     @GetMapping("/catalog/knowledge-bases")
     public ResponseEntity<Map<String, Object>> listKnowledgeBases() {
         var actor = access.require(TianjiAgentPermissions.KNOWLEDGE_BASES_API).actor();
-        List<YaoguangKnowledgeBaseVO> items = executionService.listKnowledgeBases(actor.tenantId());
+        List<YaoguangKnowledgeBaseVO> items = executionService.listKnowledgeBases(actor);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(Map.of("items", items, "total", items.size()));

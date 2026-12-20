@@ -105,7 +105,7 @@ public class TianshuSiCatalogHttpClient {
         }
         List<String> mcpKeys = readStringList(spec.path("mcpServerKeys"));
         List<String> capabilities = readStringList(spec.path("capabilities"));
-        boolean ragEnabled = capabilities.stream().anyMatch(c ->
+        boolean ragEnabled = spec.path("ragPolicy").isObject() || capabilities.stream().anyMatch(c ->
                 "RAG".equalsIgnoreCase(c) || "KNOWLEDGE_SEARCH".equalsIgnoreCase(c) || "YAOGUANG_RAG".equalsIgnoreCase(c))
                 || mcpKeys.stream().anyMatch(k -> k.toLowerCase(Locale.ROOT).contains("yaoguang")
                 || k.toLowerCase(Locale.ROOT).contains("rag"));
@@ -122,11 +122,11 @@ public class TianshuSiCatalogHttpClient {
         return Optional.of(new AgentPublicationVO(summary,
                 runtime.path("maxTokens").isInt() ? runtime.path("maxTokens").asInt() : 2048,
                 runtime.path("temperature").isNumber() ? runtime.path("temperature").asDouble() : 0.2d,
-                TianjiSandboxPolicyVO.read(spec)));
+                TianjiSandboxPolicyVO.read(spec), TianjiRagPolicyVO.read(spec)));
     }
 
     private record AgentPublicationVO(SiAgentSummaryVO summary, int maxTokens, double temperature,
-                                      TianjiSandboxPolicyVO sandbox) { }
+                                      TianjiSandboxPolicyVO sandbox, TianjiRagPolicyVO ragPolicy) { }
 
     public Optional<ResolvedSiAgentVO> resolveAgentBundle(long tenantId, String agentKey, @Nullable Long requestedVersion) {
         if (agentKey == null || agentKey.isBlank()) {
@@ -199,7 +199,7 @@ public class TianshuSiCatalogHttpClient {
 
         return Optional.of(new ResolvedSiAgentVO(
                 summary, composed.toString(), prompts, legacySkillSnippets, visibleSkillBundles,
-                dynamicVisibleMcps, publication.maxTokens(), publication.temperature(), publication.sandbox()));
+                dynamicVisibleMcps, publication.maxTokens(), publication.temperature(), publication.sandbox(), publication.ragPolicy()));
     }
 
     /**
@@ -964,7 +964,15 @@ public class TianshuSiCatalogHttpClient {
             List<ResolvedSiMcpServerVO> dynamicVisibleMcps,
             int maxTokens,
             double temperature,
-            TianjiSandboxPolicyVO sandbox) {
+            TianjiSandboxPolicyVO sandbox,
+            TianjiRagPolicyVO ragPolicy) {
+
+        public ResolvedSiAgentVO(SiAgentSummaryVO agent, String instruction, List<ResolvedSnippetVO> prompts,
+                                 List<ResolvedSnippetVO> skills, List<ResolvedSkillBundleVO> bundles,
+                                 List<ResolvedSiMcpServerVO> mcps, int maxTokens, double temperature,
+                                 TianjiSandboxPolicyVO sandbox) {
+            this(agent, instruction, prompts, skills, bundles, mcps, maxTokens, temperature, sandbox, TianjiRagPolicyVO.legacy());
+        }
 
         public ResolvedSiAgentVO(SiAgentSummaryVO agent, String composedSystemInstruction,
                                  List<ResolvedSnippetVO> resolvedPrompts, List<ResolvedSnippetVO> resolvedSkills,

@@ -72,6 +72,15 @@ public final class AgentApiErrors {
         return error(HttpStatus.SERVICE_UNAVAILABLE, AgentErrorCodeEnum.TIANJI_DEPENDENCY_UNAVAILABLE);
     }
 
+    @ExceptionHandler(top.egon.cola.component.common.core.exception.CommonException.class)
+    ResponseEntity<AgentErrorDTO> componentFailure(top.egon.cola.component.common.core.exception.CommonException failure) {
+        if (failure.getCode() == 401 || failure.getCode() == 403)
+            return error(HttpStatus.FORBIDDEN, AgentErrorCodeEnum.TIANJI_PERMISSION_DENIED);
+        if (failure.getCode() == 409)
+            return error(HttpStatus.CONFLICT, AgentErrorCodeEnum.TIANJI_DEPENDENCY_UNAVAILABLE);
+        return error(HttpStatus.SERVICE_UNAVAILABLE, AgentErrorCodeEnum.TIANJI_DEPENDENCY_UNAVAILABLE);
+    }
+
     private static ResponseEntity<AgentErrorDTO> error(HttpStatus status, AgentErrorCodeEnum code) {
         return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON).cacheControl(CacheControl.noStore())
                 .body(new AgentErrorDTO(code, code.name(), null, null, null));

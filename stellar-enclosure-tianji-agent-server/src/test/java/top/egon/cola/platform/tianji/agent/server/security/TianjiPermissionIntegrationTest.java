@@ -377,7 +377,7 @@ class TianjiPermissionIntegrationTest {
                 .withPropertyValues("stellar.tianji.agent.api.enabled=true",
                         "egon.cola.platform.tianquan.shoubing.register-filter=false",
                         "egon.cola.platform.tianquan.jianshen.register-filter=false",
-                        "egon.cola.component.id.enabled=false",
+                        "egon.cola.component.id.enabled=false", "egon.cola.component.dtp.enabled=false", "egon.cola.component.cache.enabled=false",
                         "spring.autoconfigure.exclude=org.redisson.spring.starter.RedissonAutoConfigurationV4")
                 .withBean(AgentLedgerService.class, () -> ledger)
                 .withBean(AgentSessionManager.class, () -> sessions)

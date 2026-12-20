@@ -237,6 +237,13 @@ public class TianjiSubAgentToolCallback implements ToolCallback {
             response.put("childRunId", childResult.runId());
             response.put("answer", childResult.answer());
             response.put("citationCount", childResult.citations().size());
+            response.put("citations", childResult.citations().stream().map(citation -> {
+                Map<String, Object> source = new LinkedHashMap<>();
+                source.put("chunkId", citation.chunkId());
+                source.put("title", citation.title());
+                source.put("citationIndex", citation.citationIndex());
+                return source;
+            }).toList());
             return objectMapper.writeValueAsString(response);
         } catch (Exception ex) {
             log.warn("Sub-agent execution failed parentRunId={} target={} errorType={}",

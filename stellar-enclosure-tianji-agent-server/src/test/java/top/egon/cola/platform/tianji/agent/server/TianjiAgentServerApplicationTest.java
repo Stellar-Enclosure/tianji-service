@@ -15,7 +15,7 @@ class TianjiAgentServerApplicationTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withUserConfiguration(TianjiAgentServerApplication.class)
             .withPropertyValues("spring.autoconfigure.exclude=org.redisson.spring.starter.RedissonAutoConfigurationV4",
-                    "egon.cola.component.id.enabled=false");
+                    "egon.cola.component.id.enabled=false", "egon.cola.component.dtp.enabled=false", "egon.cola.component.cache.enabled=false");
 
     @Test
     void default_shell_has_health_without_exposing_an_agent_client_or_web_server() {

@@ -55,7 +55,7 @@ class TianjiAgentCheckpointResumeConfigurationTest {
         var source = mock(DataSource.class);
         new ApplicationContextRunner().withUserConfiguration(TianjiAgentServerApplication.class)
                 .withPropertyValues("spring.autoconfigure.exclude=org.redisson.spring.starter.RedissonAutoConfigurationV4",
-                        "egon.cola.component.id.enabled=false")
+                        "egon.cola.component.id.enabled=false", "egon.cola.component.dtp.enabled=false", "egon.cola.component.cache.enabled=false")
                 .withBean(BINDING, ResumeBinding.class, () -> new ResumeBinding(source, ROLE, mock(ResumeAuthorization.class)))
                 .run(context -> assertThat(context).hasNotFailed().doesNotHaveBean(ResumeHost.class)
                         .doesNotHaveBean("webServerFactory"));

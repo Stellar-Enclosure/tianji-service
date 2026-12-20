@@ -81,6 +81,7 @@ class TianjiAgenticFlowAndChatServiceTest {
 
     @BeforeEach
     void setUpMockCluster() throws Exception {
+        TianjiRagTestFixtures.authorizeRequest();
         llmRequests.clear();
         mcpMethods.clear();
         versionFetchCount.set(0);
@@ -91,11 +92,13 @@ class TianjiAgenticFlowAndChatServiceTest {
         server.createContext("/api/v1/yuheng/admin/workspace/retrieve", this::handleYaoguangRag);
         server.createContext("/mcp/stellar-platform-readonly", this::handleYuhengMcp);
         server.createContext("/v1/chat/completions", this::handleLlmCompletions);
+        TianjiRagTestFixtures.evidenceAuthority(server, objectMapper);
         server.start();
     }
 
     @AfterEach
     void tearDownMockCluster() {
+        TianjiRagTestFixtures.clearRequest();
         SecurityContextHolder.clearContext();
         if (server != null) {
             server.stop(0);
@@ -520,7 +523,7 @@ class TianjiAgenticFlowAndChatServiceTest {
         String body = """
                 {"searchMode":"HYBRID","authorizedDocCount":1,"embeddingMs":8,"searchMs":4,
                  "hits":[{"kbId":"9001","kbName":"星垣平台架构与运维知识库","kbScope":"PLATFORM_PUBLIC",
-                          "chunkId":"77001","documentId":"88001","title":"故障排查手册","fileName":"ops-runbook.md",
+                          "chunkId":"77001","documentId":"88001","documentRevisionId":"88002","sourceHash":"verified-test-source-hash","title":"故障排查手册","fileName":"ops-runbook.md",
                           "headingPath":"对账异常","excerpt":"错误码 T1_RECON_9001 表示跨分片对账偏移，应执行全量校验并触发补偿任务。",
                           "score":0.95}]}
                 """;

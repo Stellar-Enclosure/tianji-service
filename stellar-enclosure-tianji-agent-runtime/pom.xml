@@ -47,7 +47,7 @@
         <dependency>
             <groupId>top.egon</groupId>
             <artifactId>stellar-enclosure-component-rag-starter</artifactId>
-            <version>0.0.1</version>
+            <version>0.0.2</version>
             <optional>true</optional>
         </dependency>
         <dependency>

@@ -18,6 +18,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Locale;
+import top.egon.cola.component.common.core.exception.CommonException;
 
 /**
  * Authenticated HTTP client calling Yaoguang Workspace knowledge base listing and multi-KB
@@ -45,11 +47,21 @@ public class YaoguangKnowledgeHttpClient {
     }
 
     public List<YaoguangKnowledgeBaseVO> listKnowledgeBases(long tenantId) {
+        return listKnowledgeBasesAuthorized(tenantId, null, false);
+    }
+
+    public List<YaoguangKnowledgeBaseVO> listKnowledgeBasesAuthorized(long tenantId, String userCredential, boolean user) {
+        if (user && (userCredential == null || userCredential.isBlank()))
+            throw new CommonException(403, "RAG_USER_AUTHORIZATION_REQUIRED", "Knowledge retrieval requires current user authorization");
         URI uri = URI.create(normalizeBaseUrl(properties.getYaoguangBaseUrl()) + WORKSPACE_PREFIX + "/knowledge-bases");
         try {
             String raw = restClient.get()
                     .uri(uri)
-                    .headers(headers -> applyAuthHeaders(headers, tenantId))
+                    .headers(headers -> {
+                        applyAuthHeaders(headers, tenantId);
+                        if (userCredential != null && !userCredential.isBlank())
+                            headers.set("X-Egon-Rag-User-Authorization", "Bearer " + userCredential);
+                    })
                     .accept(MediaType.APPLICATION_JSON)
                     .retrieve()
                     .body(String.class);
@@ -85,39 +97,58 @@ public class YaoguangKnowledgeHttpClient {
                 ));
             }
             return List.copyOf(out);
-        } catch (Exception ex) {
-            log.warn("Yaoguang listKnowledgeBases failed tenant={} errorType={} msg={}",
-                    tenantId, ex.getClass().getSimpleName(), ex.getMessage());
-            return List.of();
+        } catch (CommonException failed) {
+            throw failed;
+        } catch (org.springframework.web.client.RestClientResponseException failed) {
+            int status = failed.getStatusCode().value();
+            throw new CommonException(status == 401 || status == 403 ? 403 : 503,
+                    status == 401 || status == 403 ? "RAG_ACCESS_DENIED" : "RAG_RETRIEVAL_FAILED",
+                    "Knowledge catalog unavailable");
+        } catch (Exception failed) {
+            throw new CommonException(503, "RAG_RETRIEVAL_FAILED", "Knowledge catalog unavailable");
         }
     }
 
     public YaoguangRetrievalResultVO retrieve(long tenantId, String query, List<String> kbIds, int topK, String searchMode) {
+        return retrieveAuthorized(tenantId, query, kbIds, topK, searchMode, null, false, false, true);
+    }
+
+    public YaoguangRetrievalResultVO retrieveAuthorized(long tenantId, String query, List<String> kbIds, int topK,
+            String searchMode, String userCredential, boolean user, boolean rerankEnabled, boolean rewriteEnabled) {
+        if (user && (userCredential == null || userCredential.isBlank()))
+            throw new CommonException(403, "RAG_USER_AUTHORIZATION_REQUIRED", "Knowledge retrieval requires current user authorization");
         URI uri = URI.create(normalizeBaseUrl(properties.getYaoguangBaseUrl()) + WORKSPACE_PREFIX + "/retrieve");
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("query", query);
-        payload.put("topK", Math.max(1, Math.min(10, topK)));
-        payload.put("searchMode", searchMode == null || searchMode.isBlank() ? "HYBRID" : searchMode.trim().toUpperCase());
-        payload.put("autoDiscoverKbs", true);
+        payload.put("topK", Math.max(1, Math.min(30, topK)));
+        payload.put("searchMode", searchMode == null || searchMode.isBlank() ? "HYBRID" : searchMode.trim().toUpperCase(Locale.ROOT));
+        payload.put("autoDiscoverKbs", kbIds == null || kbIds.isEmpty());
+        payload.put("rerankEnabled", rerankEnabled);
+        payload.put("queryRewriteEnabled", rewriteEnabled);
         if (kbIds != null && !kbIds.isEmpty()) {
             payload.put("kbIds", kbIds);
         }
         try {
             String raw = restClient.post()
                     .uri(uri)
-                    .headers(headers -> applyAuthHeaders(headers, tenantId))
+                    .headers(headers -> {
+                        applyAuthHeaders(headers, tenantId);
+                        if (userCredential != null && !userCredential.isBlank())
+                            headers.set("X-Egon-Rag-User-Authorization", "Bearer " + userCredential);
+                    })
                     .contentType(MediaType.APPLICATION_JSON)
                     .accept(MediaType.APPLICATION_JSON)
                     .body(payload)
                     .retrieve()
                     .body(String.class);
             if (raw == null || raw.isBlank()) {
-                return new YaoguangRetrievalResultVO(List.of(), "HYBRID", 0, 0L, 0L);
+                throw new CommonException(502, "RAG_INVALID_RESPONSE", "Knowledge retrieval returned an invalid response");
             }
             JsonNode root = objectMapper.readTree(raw);
             JsonNode container = root.has("hits") ? root : root.path("data");
             JsonNode hitsNode = container.path("hits");
             List<YaoguangHitVO> hits = new ArrayList<>();
+            if (!hitsNode.isArray()) throw new CommonException(502, "RAG_INVALID_RESPONSE", "Knowledge retrieval returned an invalid response");
             if (hitsNode.isArray()) {
                 for (JsonNode hit : hitsNode) {
                     hits.add(new YaoguangHitVO(
@@ -132,7 +163,9 @@ public class YaoguangKnowledgeHttpClient {
                             textOrDefault(hit.path("excerpt"), ""),
                             hit.path("score").asDouble(0.0d),
                             hit.path("vectorScore").isNumber() ? hit.path("vectorScore").asDouble() : null,
-                            hit.path("ftsScore").isNumber() ? hit.path("ftsScore").asDouble() : null
+                            hit.path("ftsScore").isNumber() ? hit.path("ftsScore").asDouble() : null,
+                            textOrNull(hit.path("documentRevisionId")),
+                            textOrNull(hit.path("sourceHash"))
                     ));
                 }
             }
@@ -141,12 +174,67 @@ public class YaoguangKnowledgeHttpClient {
                     textOrDefault(container.path("searchMode"), "HYBRID"),
                     container.path("authorizedDocCount").asInt(0),
                     container.path("embeddingMs").asLong(0L),
-                    container.path("searchMs").asLong(0L)
+                    container.path("searchMs").asLong(0L),
+                    container.path("degraded").asBoolean(false)
+                            || "DEGRADED".equals(container.path("retrievalReport").path("status").asText()),
+                    stringValues(container.path("retrievalReport").path("failedChannels"))
             );
+        } catch (CommonException ex) {
+            throw ex;
+        } catch (org.springframework.web.client.RestClientResponseException ex) {
+            int status = ex.getStatusCode().value();
+            throw new CommonException(status == 401 || status == 403 ? 403 : 503,
+                    status == 401 || status == 403 ? "RAG_ACCESS_DENIED" : "RAG_RETRIEVAL_FAILED",
+                    status == 401 || status == 403 ? "Knowledge retrieval access denied" : "Knowledge retrieval unavailable");
         } catch (Exception ex) {
-            log.warn("Yaoguang hybrid retrieve failed tenant={} errorType={} msg={}",
-                    tenantId, ex.getClass().getSimpleName(), ex.getMessage());
-            return new YaoguangRetrievalResultVO(List.of(), "HYBRID", 0, 0L, 0L);
+            log.warn("Yaoguang retrieval failed tenant={} errorType={}", tenantId, ex.getClass().getSimpleName());
+            throw new CommonException(503, "RAG_RETRIEVAL_FAILED", "Knowledge retrieval unavailable");
+        }
+    }
+
+    /** Rechecks current source authorization and publication immediately before answer delivery. */
+    public List<YaoguangHitVO> validateEvidence(long tenantId, List<YaoguangHitVO> evidence,
+            String userCredential, boolean user) {
+        if (evidence.isEmpty()) return List.of();
+        if (user && (userCredential == null || userCredential.isBlank()))
+            throw new CommonException(403, "RAG_USER_AUTHORIZATION_REQUIRED", "Knowledge retrieval requires current user authorization");
+        List<Map<String, Object>> sources = new ArrayList<>();
+        for (YaoguangHitVO hit : evidence) {
+            if (hit.sourceHash() == null || hit.documentRevisionId() == null)
+                throw new CommonException(409, "RAG_EVIDENCE_CHANGED", "Knowledge sources changed; please retry");
+            sources.add(Map.of("kbId", hit.kbId(), "documentId", hit.documentId(),
+                    "documentRevisionId", hit.documentRevisionId(), "chunkId", hit.chunkId(), "sourceHash", hit.sourceHash()));
+        }
+        try {
+            String raw = restClient.post()
+                    .uri(URI.create(normalizeBaseUrl(properties.getYaoguangBaseUrl()) + WORKSPACE_PREFIX + "/evidence/validate"))
+                    .headers(headers -> {
+                        applyAuthHeaders(headers, tenantId);
+                        if (userCredential != null && !userCredential.isBlank())
+                            headers.set("X-Egon-Rag-User-Authorization", "Bearer " + userCredential);
+                    })
+                    .contentType(MediaType.APPLICATION_JSON).body(Map.of("sources", sources))
+                    .retrieve().body(String.class);
+            JsonNode root = objectMapper.readTree(raw);
+            JsonNode result = root.has("validSources") ? root : root.path("data");
+            JsonNode valid = result.path("validSources");
+            if (!valid.isArray() || result.path("invalidCount").asInt(-1) != 0 || valid.size() != sources.size())
+                throw new CommonException(409, "RAG_EVIDENCE_CHANGED", "Knowledge sources changed; please retry");
+            java.util.Set<String> expected = sources.stream().map(source -> source.get("kbId") + ":" +
+                    source.get("chunkId") + ":" + source.get("documentRevisionId") + ":" + source.get("sourceHash"))
+                    .collect(java.util.stream.Collectors.toSet());
+            for (JsonNode source : valid) {
+                String identity = source.path("kbId").asText() + ":" + source.path("chunkId").asText()
+                        + ":" + source.path("documentRevisionId").asText() + ":" + source.path("sourceHash").asText();
+                if (!expected.remove(identity))
+                    throw new CommonException(502, "RAG_INVALID_RESPONSE", "Knowledge source validation returned an invalid response");
+            }
+            if (!expected.isEmpty()) throw new CommonException(409, "RAG_EVIDENCE_CHANGED", "Knowledge sources changed; please retry");
+            return List.copyOf(evidence);
+        } catch (CommonException failed) {
+            throw failed;
+        } catch (Exception failed) {
+            throw new CommonException(503, "RAG_EVIDENCE_VALIDATION_FAILED", "Knowledge source validation unavailable");
         }
     }
 
@@ -211,6 +299,13 @@ public class YaoguangKnowledgeHttpClient {
         headers.set(TianquanClientCredentialsClient.HEADER_TENANT_ID, Long.toString(tenantId));
     }
 
+    private static List<String> stringValues(JsonNode array) {
+        if (!array.isArray()) return List.of();
+        List<String> result = new ArrayList<>();
+        for (JsonNode value : array) if (value.isTextual()) result.add(value.asText());
+        return List.copyOf(result);
+    }
+
     private static String textOrNull(JsonNode node) {
         if (node == null || node.isNull() || node.isMissingNode()) {
             return null;
@@ -256,7 +351,17 @@ public class YaoguangKnowledgeHttpClient {
             Double vectorScore,
             Double ftsScore,
             String uri,
-            String domain) {
+            String domain,
+            String documentRevisionId,
+            String sourceHash,
+            Integer citationIndex) {
+
+        public YaoguangHitVO(String id, String sourceType, String kbId, String kbName, String kbScope,
+                String chunkId, String documentId, String title, String fileName, String headingPath, String excerpt,
+                double score, Double vectorScore, Double ftsScore, String uri, String domain) {
+            this(id, sourceType, kbId, kbName, kbScope, chunkId, documentId, title, fileName, headingPath, excerpt,
+                    score, vectorScore, ftsScore, uri, domain, null, null, null);
+        }
 
         public YaoguangHitVO {
             sourceType = (sourceType == null || sourceType.isBlank()) ? "KB" : sourceType.trim();
@@ -288,6 +393,18 @@ public class YaoguangKnowledgeHttpClient {
                     excerpt, score, vectorScore, ftsScore, null, null);
         }
 
+        public YaoguangHitVO(String kbId, String kbName, String kbScope, String chunkId, String documentId,
+                String title, String fileName, String headingPath, String excerpt, double score,
+                Double vectorScore, Double ftsScore, String revision, String hash) {
+            this(chunkId, "KB", kbId, kbName, kbScope, chunkId, documentId, title, fileName, headingPath,
+                    excerpt, score, vectorScore, ftsScore, null, null, revision, hash, null);
+        }
+
+        public YaoguangHitVO withCitationIndex(int index) {
+            return new YaoguangHitVO(id, sourceType, kbId, kbName, kbScope, chunkId, documentId, title, fileName,
+                    headingPath, excerpt, score, vectorScore, ftsScore, uri, domain, documentRevisionId, sourceHash, index);
+        }
+
         public static YaoguangHitVO webSource(String id, String title, String uri, String domain, String excerpt, double score) {
             return new YaoguangHitVO(
                     id,
@@ -314,6 +431,20 @@ public class YaoguangKnowledgeHttpClient {
             String searchMode,
             int authorizedDocCount,
             long embeddingMs,
-            long searchMs) {
+            long searchMs,
+            boolean degraded,
+            List<String> failedChannels) {
+        public YaoguangRetrievalResultVO {
+            hits = List.copyOf(hits);
+            failedChannels = failedChannels == null ? List.of() : List.copyOf(failedChannels);
+        }
+        public YaoguangRetrievalResultVO(List<YaoguangHitVO> hits, String searchMode, int authorizedDocCount,
+                long embeddingMs, long searchMs) {
+            this(hits, searchMode, authorizedDocCount, embeddingMs, searchMs, false, List.of());
+        }
+        public YaoguangRetrievalResultVO(List<YaoguangHitVO> hits, String searchMode, int authorizedDocCount,
+                long embeddingMs, long searchMs, boolean degraded) {
+            this(hits, searchMode, authorizedDocCount, embeddingMs, searchMs, degraded, List.of());
+        }
     }
 }

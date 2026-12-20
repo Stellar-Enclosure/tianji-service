@@ -31,10 +31,15 @@ class TianjiSiAgentFlowExecutionServiceTest {
     private int port;
     private final AtomicInteger chatCalls = new AtomicInteger();
     private final AtomicReference<String> lastChatRequest = new AtomicReference<>();
+    private final java.util.concurrent.atomic.AtomicBoolean directAnswer = new java.util.concurrent.atomic.AtomicBoolean();
+    private final AtomicInteger retrievalCalls = new AtomicInteger();
+    private final AtomicInteger modelBudget = new AtomicInteger();
+    private final AtomicInteger retrievalDelayMs = new AtomicInteger();
 
     @BeforeEach
     void startMockCluster() throws Exception {
-        chatCalls.set(0);
+        TianjiRagTestFixtures.authorizeRequest();
+        chatCalls.set(0); directAnswer.set(false); retrievalCalls.set(0); modelBudget.set(0); retrievalDelayMs.set(0);
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         port = server.getAddress().getPort();
 
@@ -75,15 +80,29 @@ class TianjiSiAgentFlowExecutionServiceTest {
                         ]}
                         """;
             }
+            if (modelBudget.get() > 0 && path.endsWith("/101/versions/1")) {
+                var response = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(body);
+                var spec = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(response.path("data").path("specJson").asText());
+                var policy = spec.putObject("ragPolicy");
+                policy.put("orchestrationMode", "AGENTIC");
+                policy.put("maxModelCalls", modelBudget.get());
+                ((com.fasterxml.jackson.databind.node.ObjectNode) response.path("data")).put("specJson", objectMapper.writeValueAsString(spec));
+                body = objectMapper.writeValueAsString(response);
+            }
             writeJson(exchange, 200, body);
         });
 
         // Yaoguang Workspace RAG mock
         server.createContext("/api/v1/yuheng/admin/workspace/retrieve", exchange -> {
+            retrievalCalls.incrementAndGet();
+            if (retrievalDelayMs.get() > 0) {
+                try { Thread.sleep(retrievalDelayMs.get()); }
+                catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+            }
             String body = """
                     {"searchMode":"HYBRID","authorizedDocCount":1,"embeddingMs":12,"searchMs":5,
                      "hits":[{"kbId":"9001","kbName":"星垣平台知识库","kbScope":"PLATFORM_PUBLIC",
-                              "chunkId":"77001","documentId":"88001","title":"故障排查手册","fileName":"ops-runbook.md",
+                              "chunkId":"77001","documentId":"88001","documentRevisionId":"88002","sourceHash":"verified-test-source-hash","title":"故障排查手册","fileName":"ops-runbook.md",
                               "headingPath":"对账异常","excerpt":"错误码 T1_RECON_9001 表示跨分片对账偏移，应执行全量校验并触发补偿任务。",
                               "score":0.93}]}
                     """;
@@ -96,7 +115,7 @@ class TianjiSiAgentFlowExecutionServiceTest {
             lastChatRequest.set(req);
             int turn = chatCalls.incrementAndGet();
             String resp;
-            if (turn == 1) {
+            if (turn == 1 && !directAnswer.get()) {
                 resp = """
                         {"id":"chatcmpl-1","model":"gpt-6-luna",
                          "choices":[{"index":0,"message":{"role":"assistant","content":null,
@@ -117,11 +136,13 @@ class TianjiSiAgentFlowExecutionServiceTest {
             writeJson(exchange, 200, resp);
         });
 
+        TianjiRagTestFixtures.evidenceAuthority(server, objectMapper);
         server.start();
     }
 
     @AfterEach
     void stopMockCluster() {
+        TianjiRagTestFixtures.clearRequest();
         if (server != null) {
             server.stop(0);
         }
@@ -152,6 +173,68 @@ class TianjiSiAgentFlowExecutionServiceTest {
     }
 
     @Test
+    void workflowRetrievesOnceAndProvidesEvidenceWithoutGivingModelASearchTool() throws Exception {
+        directAnswer.set(true);
+        var actor = TrustedAgentActor.verified(1L, TrustedAgentActor.SubjectType.USER,
+                "admin", "https://tianquan.stellar.internal/tenants/1");
+        var result = buildService().execute(actor, new ExecuteSiAgentCommand(
+                "enterprise-knowledge-assistant", 1L, "错误码 T1_RECON_9001 如何处理？",
+                null, List.of(), true, 3, null, null, "WORKFLOW", "KEYWORD"));
+        assertThat(result.ragExecution().effectiveMode()).isEqualTo("WORKFLOW");
+        assertThat(result.ragExecution().searchMode()).isEqualTo("KEYWORD");
+        assertThat(result.ragExecution().rounds()).isEqualTo(1);
+        assertThat(retrievalCalls.get()).isEqualTo(1);
+        assertThat(chatCalls.get()).isEqualTo(1);
+        var request = objectMapper.readTree(lastChatRequest.get());
+        assertThat(request.path("tools").toString()).doesNotContain("yaoguang_knowledge_search");
+        assertThat(lastChatRequest.get()).contains("retrieved_evidence", "77001");
+    }
+
+    @Test
+    void autoReusesInitialEvidenceAndOnlyUsesAgentFlowForFocusedSupplementarySearch() {
+        var actor = TrustedAgentActor.verified(1L, TrustedAgentActor.SubjectType.USER,
+                "admin", "https://tianquan.stellar.internal/tenants/1");
+        var result = buildService().execute(actor, new ExecuteSiAgentCommand(
+                "enterprise-knowledge-assistant", 1L, "Explain the error and approvals",
+                null, List.of(), true, 3, null, null, "AUTO", "HYBRID"));
+        assertThat(result.ragExecution().requestedMode()).isEqualTo("AUTO");
+        assertThat(result.ragExecution().effectiveMode()).isEqualTo("AGENTIC");
+        assertThat(result.ragExecution().rounds()).isEqualTo(2);
+        assertThat(retrievalCalls.get()).isEqualTo(2);
+        assertThat(result.citations()).hasSize(1);
+        assertThat(result.engine()).isEqualTo("agent-flow-starter");
+    }
+
+    @Test
+    void modelBudgetExhaustionReturnsOnlyAlreadyValidatedEvidenceWithoutAnotherModelCall() {
+        modelBudget.set(1);
+        var actor = TrustedAgentActor.verified(1L, TrustedAgentActor.SubjectType.USER,
+                "admin", "https://tianquan.stellar.internal/tenants/1");
+        var result = buildService().execute(actor, new ExecuteSiAgentCommand(
+                "enterprise-knowledge-assistant", 1L, "错误码 T1_RECON_9001 如何处理？",
+                null, List.of(), true, 3, null, null, "AGENTIC", "HYBRID"));
+        assertThat(result.ragExecution().stopReason()).isEqualTo("BUDGET_EXHAUSTED");
+        assertThat(result.usage().totalTokens()).isGreaterThan(0L);
+        assertThat(result.answer()).contains("模型调用预算", "T1_RECON_9001");
+        assertThat(result.citations()).hasSize(1);
+        assertThat(chatCalls.get()).isEqualTo(1);
+    }
+
+    @Test
+    void workflowPrefetchHonorsTheSharedDeadlineBeforeStartingAnyModelCall() {
+        retrievalDelayMs.set(2000);
+        var actor = TrustedAgentActor.verified(1L, TrustedAgentActor.SubjectType.USER,
+                "admin", "https://tianquan.stellar.internal/tenants/1");
+        long start = System.nanoTime();
+        assertThatThrownBy(() -> buildService(java.time.Duration.ofMillis(400)).execute(actor, new ExecuteSiAgentCommand(
+                "enterprise-knowledge-assistant", 1L, "错误码 T1_RECON_9001 如何处理？",
+                null, List.of(), true, 3, null, null, "WORKFLOW", "HYBRID")))
+                .isInstanceOf(RuntimeException.class);
+        assertThat(java.time.Duration.ofNanos(System.nanoTime() - start)).isLessThan(java.time.Duration.ofMillis(1500));
+        assertThat(chatCalls.get()).isZero();
+    }
+
+    @Test
     void rejectsNonGpt6LunaModelConfiguredInTianshuSiAgent() {
         TianjiSiAgentFlowExecutionService service = buildService();
         TrustedAgentActor actor = TrustedAgentActor.verified(1L, TrustedAgentActor.SubjectType.USER,
@@ -164,9 +247,14 @@ class TianjiSiAgentFlowExecutionServiceTest {
     }
 
     private TianjiSiAgentFlowExecutionService buildService() {
+        return buildService(java.time.Duration.ofSeconds(120));
+    }
+
+    private TianjiSiAgentFlowExecutionService buildService(java.time.Duration timeout) {
         String baseUrl = "http://127.0.0.1:" + port;
         TianjiIntegratedRuntimeProperties props = new TianjiIntegratedRuntimeProperties();
         props.setEnabled(true);
+        props.setExecutionTimeout(timeout);
         props.setTianshuBaseUrl(baseUrl);
         props.setYaoguangBaseUrl(baseUrl);
         props.setAllowedModels(List.of("gpt-6-luna"));

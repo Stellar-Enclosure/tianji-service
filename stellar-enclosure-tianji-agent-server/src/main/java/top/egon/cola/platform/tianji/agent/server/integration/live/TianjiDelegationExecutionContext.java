@@ -56,6 +56,102 @@ public final class TianjiDelegationExecutionContext {
         return new TianjiDelegationExecutionContext(budget, 0, List.of(rootAgentKey), null);
     }
 
+    /** The credential is captured on the verified request thread and never persisted. */
+    void captureRagCredential(String credential, boolean user) {
+        shared.ragUserCredential = credential;
+        shared.ragUser = user;
+    }
+
+    String ragUserCredential() { return shared.ragUserCredential; }
+    boolean ragUser() { return shared.ragUser; }
+
+    void configureRag(TianjiRagPolicyVO policy) {
+        synchronized (shared) {
+            shared.ragConfigured = true;
+            shared.ragMaxTools = Math.min(shared.ragMaxTools, policy.maxToolCalls());
+            shared.ragMaxRounds = Math.min(shared.ragMaxRounds, policy.maxRounds());
+            shared.ragMaxModels = Math.min(shared.ragMaxModels, policy.maxModelCalls());
+            shared.ragMaxEvidence = Math.min(shared.ragMaxEvidence, policy.maxEvidenceTokens());
+            Instant candidate = Instant.now().plusSeconds(policy.timeoutSeconds());
+            if (candidate.isBefore(shared.ragDeadline)) shared.ragDeadline = candidate;
+        }
+    }
+
+    long remainingRagMillis() {
+        synchronized (shared) {
+            return Math.max(0L, java.time.Duration.between(Instant.now(), shared.ragDeadline).toMillis());
+        }
+    }
+
+    void clearRagCredential() { shared.ragUserCredential = null; }
+
+    synchronized boolean acquireRagCall() {
+        synchronized (shared) {
+            if (isCancelled() || Instant.now().isAfter(shared.ragDeadline)
+                    || shared.ragToolCalls.get() >= shared.ragMaxTools) return false;
+            int modelRound = shared.ragModelCalls.get();
+            if (!shared.ragRoundIds.contains(modelRound) && shared.ragRoundIds.size() >= shared.ragMaxRounds) return false;
+            shared.ragRoundIds.add(modelRound);
+            shared.ragToolCalls.incrementAndGet();
+            return true;
+        }
+    }
+
+    boolean reserveEvidence(int estimate) {
+        synchronized (shared) {
+            if (estimate > shared.ragMaxEvidence - shared.ragEvidenceTokens.get()) return false;
+            shared.ragEvidenceTokens.addAndGet(estimate);
+            return true;
+        }
+    }
+
+    void acquireModelCall() {
+        synchronized (shared) {
+            if (isCancelled()) throw new java.util.concurrent.CancellationException("Agent turn cancelled");
+            if (!shared.ragConfigured) return;
+            if (Instant.now().isAfter(shared.ragDeadline) || shared.ragModelCalls.get() >= shared.ragMaxModels)
+                throw new IllegalStateException("AGENT_MODEL_BUDGET_EXHAUSTED");
+            shared.ragModelCalls.incrementAndGet();
+        }
+    }
+
+    int citationIndex(String sourceIdentity) {
+        synchronized (shared) {
+            return shared.ragCitationIndices.computeIfAbsent(sourceIdentity, ignored -> shared.ragCitationIndices.size() + 1);
+        }
+    }
+
+    int citationCount() { synchronized (shared) { return shared.ragCitationIndices.size(); } }
+
+    void recordRagStatus(String status, boolean degraded) {
+        synchronized (shared) {
+            shared.ragDegraded |= degraded;
+            if (java.util.Set.of("ACCESS_DENIED", "RETRIEVAL_FAILED", "BUDGET_EXHAUSTED", "TIMED_OUT").contains(status))
+                shared.ragStopReason = status;
+        }
+    }
+
+    TianjiRagExecutionVO ragReport(TianjiRagPolicyVO policy, int rounds, String stopReason, boolean degraded) {
+        synchronized (shared) {
+            String finalReason = "COMPLETED".equals(shared.ragStopReason) ? stopReason : shared.ragStopReason;
+            String effective = "AUTO".equals(policy.orchestrationMode())
+                    ? (shared.ragToolCalls.get() > 1 ? "AGENTIC" : "WORKFLOW") : policy.orchestrationMode();
+            return new TianjiRagExecutionVO(policy.orchestrationMode(), effective, policy.searchMode(),
+                    shared.ragRoundIds.size(), shared.ragToolCalls.get(), finalReason,
+                    degraded || shared.ragDegraded);
+        }
+    }
+
+    TianjiRagExecutionVO delegatedRagReport(String requestedMode, String searchMode) {
+        synchronized (shared) {
+            if (shared.ragToolCalls.get() == 0) return null;
+            return new TianjiRagExecutionVO(requestedMode, "AGENTIC", searchMode, shared.ragRoundIds.size(),
+                    shared.ragToolCalls.get(), shared.ragStopReason, shared.ragDegraded);
+        }
+    }
+
+    int ragToolCalls() { return shared.ragToolCalls.get(); }
+
     public int depth() {
         return depth;
     }
@@ -181,6 +277,21 @@ public final class TianjiDelegationExecutionContext {
     }
 
     private static final class SharedTurnBudgetBO {
+        private boolean ragConfigured;
+        private boolean ragDegraded;
+        private String ragStopReason = "COMPLETED";
+        private Instant ragDeadline;
+        private volatile String ragUserCredential;
+        private boolean ragUser;
+        private int ragMaxTools = 32;
+        private int ragMaxRounds = 8;
+        private final java.util.Set<Integer> ragRoundIds = new java.util.HashSet<>();
+        private int ragMaxModels = 32;
+        private int ragMaxEvidence = 64000;
+        private final AtomicInteger ragToolCalls = new AtomicInteger();
+        private final AtomicInteger ragModelCalls = new AtomicInteger();
+        private final AtomicInteger ragEvidenceTokens = new AtomicInteger();
+        private final Map<String, Integer> ragCitationIndices = new java.util.LinkedHashMap<>();
         private final int maxDepth;
         private final int maxDelegations;
         private final long maxTotalTokens;
@@ -202,6 +313,7 @@ public final class TianjiDelegationExecutionContext {
             this.maxDelegations = maxDelegations;
             this.maxTotalTokens = maxTotalTokens;
             this.deadline = deadline;
+            this.ragDeadline = deadline;
             this.cancelledSupplier = cancelledSupplier;
         }
     }

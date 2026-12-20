@@ -85,6 +85,7 @@ class TianjiAgentV2CapabilitiesTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        TianjiRagTestFixtures.authorizeRequest();
         llmPayloads.clear();
         sandboxPayloads.clear();
         selfInstallPayloads.clear();
@@ -107,11 +108,13 @@ class TianjiAgentV2CapabilitiesTest {
                 "001e# service=git-upload-pack\n00000100" + PINNED_SHA + " HEAD\u0000symref=HEAD:refs/heads/main\n003f" + PINNED_SHA + " refs/heads/main\n0000"));
         server.createContext("/stellar-labs/ratelimited-skill/" + PINNED_SHA, this::handleGithubRaw);
         server.createContext("/stellar-labs/chart-skill/" + PINNED_SHA, this::handleGithubRaw);
+        TianjiRagTestFixtures.evidenceAuthority(server, objectMapper);
         server.start();
     }
 
     @AfterEach
     void tearDown() {
+        TianjiRagTestFixtures.clearRequest();
         SecurityContextHolder.clearContext();
         if (server != null) {
             server.stop(0);
