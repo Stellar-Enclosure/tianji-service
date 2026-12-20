@@ -2,6 +2,8 @@ package top.egon.cola.platform.tianji.agent.server.integration.live;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import jakarta.validation.Validator;
+import top.egon.cola.component.common.core.validation.ValidationUtils;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -17,6 +19,15 @@ import java.net.URI;
 @ConditionalOnProperty(prefix = "stellar.tianji.agent.integrated-runtime",
         name = {"enabled", "observations-enabled"}, havingValue = "true")
 class TianjiObservationConfiguration {
+    // DTP looks up ValidationUtils by type. Outbox looks up its canonical name. Register the
+    // same Common facade before either starter evaluates its fallback in the deployed profile.
+    @Bean("egonColaValidationUtils")
+    @ConditionalOnMissingBean(ValidationUtils.class)
+    @ConditionalOnProperty(prefix = "egon.cola.component.dtp", name = "enabled", havingValue = "true")
+    ValidationUtils sharedValidationUtils(Validator validator) {
+        return new ValidationUtils(validator);
+    }
+
     @Bean({"tianjiObservationObjectMapper", "jacksonObjectMapper"})
     @ConditionalOnMissingBean(ObjectMapper.class)
     ObjectMapper tianjiObservationObjectMapper() {

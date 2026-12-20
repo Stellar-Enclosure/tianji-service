@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.validation.autoconfigure.ValidationAutoConfiguration;
 import org.springframework.boot.jackson2.autoconfigure.Jackson2AutoConfiguration;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -12,6 +13,10 @@ import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
+import top.egon.cola.component.common.core.validation.ValidationUtils;
+import top.egon.cola.component.dtp.config.DynamicThreadPoolAutoConfig;
+import top.egon.cola.component.dtp.domain.IDynamicThreadPoolService;
+import top.egon.cola.component.dtp.registry.IRegistry;
 import top.egon.cola.component.llmclient.adapter.YuhengSpringAiChatModel;
 import top.egon.cola.component.outbox.api.TransactionalOutbox;
 import top.egon.cola.component.outbox.autoconfigure.OutboxStateMachineAutoConfiguration;
@@ -77,6 +82,22 @@ class TianjiObservationAssemblyTest {
     @Test
     void testAndK8sProfilesBindEnvironmentFallbacksAndAssembleTheWholeIntegratedAgent() {
         assertEnabled(runner("test,k8s", ENABLED_ENV));
+    }
+
+    @Test
+    void enabledDtpAndOutboxResolveOneValidationFacadeInTheDeployedProfile() {
+        runner("k8s", ENABLED_ENV)
+                .withConfiguration(AutoConfigurations.of(ValidationAutoConfiguration.class, DynamicThreadPoolAutoConfig.class))
+                .withPropertyValues("egon.cola.component.dtp.enabled=true",
+                        "egon.cola.component.dtp.registry.type=fixture",
+                        "egon.cola.component.transactional-outbox.polling.enabled=true",
+                        "egon.cola.component.transactional-outbox.cleanup.enabled=true")
+                .withBean("redisRegistry", IRegistry.class, () -> mock(IRegistry.class))
+                .run(context -> {
+                    assertThat(context).hasNotFailed().hasSingleBean(ValidationUtils.class)
+                            .hasSingleBean(IDynamicThreadPoolService.class).hasSingleBean(TransactionalOutbox.class)
+                            .hasBean("threadPoolDataReportJob").hasBean("egonColaValidationUtils");
+                });
     }
 
     @Test
