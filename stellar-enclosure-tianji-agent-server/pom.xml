@@ -60,7 +60,6 @@
             <groupId>top.egon</groupId>
             <artifactId>stellar-enclosure-component-rag-starter</artifactId>
             <version>0.0.2</version>
-            <optional>true</optional>
         </dependency>
         <dependency>
             <groupId>org.springframework.ai</groupId>
@@ -164,6 +163,32 @@
                     <mainClass>top.egon.cola.platform.tianji.agent.server.TianjiAgentServerApplication</mainClass>
                     <layout>JAR</layout>
                 </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-antrun-plugin</artifactId>
+                <version>3.1.0</version>
+                <executions>
+                    <execution>
+                        <id>verify-rag-runtime</id>
+                        <phase>verify</phase>
+                        <goals><goal>run</goal></goals>
+                        <configuration>
+                            <target>
+                                <fail message="The Agent Flow runtime requires rag-starter in the executable server archive">
+                                    <condition>
+                                        <not>
+                                            <resourcecount count="1">
+                                                <zipfileset src="${project.build.directory}/${project.build.finalName}-exec.jar"
+                                                            includes="BOOT-INF/lib/stellar-enclosure-component-rag-starter-*.jar"/>
+                                            </resourcecount>
+                                        </not>
+                                    </condition>
+                                </fail>
+                            </target>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>
