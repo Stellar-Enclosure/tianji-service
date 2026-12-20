@@ -1,7 +1,6 @@
 package top.egon.cola.platform.tianji.process.server.release.draft;
 
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -443,7 +442,7 @@ public class ProcessDraftService {
 
     public ProcessDraftPageDTO list(@NotNull ProcessActor owner, @Pattern(regexp = DEFINITION_KEY) String definitionKey,
                                     @Pattern(regexp = "EDITING|PUBLISHED|DISCARDED") String state,
-                                    @Min(1) @Max(100) Integer limit, @Size(min = 1, max = 2048) String cursor,
+                                    @Min(1) Integer limit, @Size(min = 1, max = 2048) String cursor,
                                     @Pattern(regexp = COMMAND_ID) String creationCommandId) {
         return list(owner, definitionKey, state, null, null, limit, cursor, creationCommandId);
     }
@@ -452,18 +451,18 @@ public class ProcessDraftService {
                                     @Pattern(regexp = "EDITING|PUBLISHED|DISCARDED") String state,
                                     @Pattern(regexp = ProcessTaxonomyService.GROUP_CODE) String groupCode,
                                     @Pattern(regexp = ProcessTaxonomyService.TYPE_CODE) String typeCode,
-                                    @Min(1) @Max(100) Integer limit, @Size(min = 1, max = 2048) String cursor,
+                                    @Min(1) Integer limit, @Size(min = 1, max = 2048) String cursor,
                                     @Pattern(regexp = COMMAND_ID) String creationCommandId) {
         if (definitionKey != null && !matches(definitionKey, DEFINITION_KEY)
                 || state != null && !matches(state, "EDITING|PUBLISHED|DISCARDED")
                 || groupCode != null && !matches(groupCode, ProcessTaxonomyService.GROUP_CODE)
                 || typeCode != null && !matches(typeCode, ProcessTaxonomyService.TYPE_CODE)
-                || limit != null && (limit < 1 || limit > 100)
+                || limit != null && limit < 1
                 || creationCommandId != null && (!matches(creationCommandId, COMMAND_ID)
                 || definitionKey != null || state != null || groupCode != null || typeCode != null || cursor != null)) {
             throw invalid();
         }
-        int size = limit == null ? 20 : limit;
+        int size = limit == null ? 50 : limit;
         StateEnum effectiveState = state == null ? StateEnum.EDITING : StateEnum.valueOf(state);
         boolean taxonomyFiltered = groupCode != null || typeCode != null;
         if (taxonomyFiltered) {

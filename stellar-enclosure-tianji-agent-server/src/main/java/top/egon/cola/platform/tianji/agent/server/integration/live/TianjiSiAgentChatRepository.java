@@ -124,7 +124,7 @@ public class TianjiSiAgentChatRepository {
 
     public List<ChatSessionSummaryVO> listByOwner(TrustedAgentActor actor, int limit) {
         Objects.requireNonNull(actor, "actor");
-        int boundedLimit = Math.max(1, Math.min(100, limit));
+        int boundedLimit = Math.max(1, limit);
         if (jdbc == null) {
             String prefix = actor.tenantId() + "|" + actor.subjectType().name() + "|"
                     + actor.issuerFingerprint() + "|" + actor.subjectId() + "|";

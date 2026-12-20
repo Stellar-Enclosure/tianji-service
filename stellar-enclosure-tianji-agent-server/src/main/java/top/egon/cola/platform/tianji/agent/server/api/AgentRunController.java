@@ -123,7 +123,7 @@ public class AgentRunController {
     @TianquanDataScope(menu = "tianji.page.runs", fallbackMenus = {"tianji.page.dashboard"})
     @GetMapping
     public ResponseEntity<AgentRunPageDTO> list(@RequestParam(required = false) String cursor,
-                                                @RequestParam(defaultValue = "20") int limit,
+                                                @RequestParam(defaultValue = "50") int limit,
                                                 @RequestParam MultiValueMap<String, String> parameters) {
         var actor = access.require(TianjiAgentPermissions.LIST_API).actor();
         if (CORRELATION_FILTER.stream().noneMatch(parameters::containsKey)) {

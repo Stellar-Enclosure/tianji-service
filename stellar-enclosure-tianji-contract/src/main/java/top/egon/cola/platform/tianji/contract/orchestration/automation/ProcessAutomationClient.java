@@ -1,7 +1,6 @@
 package top.egon.cola.platform.tianji.contract.orchestration.automation;
 
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -17,7 +16,7 @@ public interface ProcessAutomationClient {
 
     ProcessNodeExecutionPageDTO listNodes(@NotBlank @Pattern(regexp = "[^\\p{Cc}]{1,255}") String instanceId,
                                           @Pattern(regexp = "[A-Za-z][A-Za-z0-9_.:-]{0,254}") String nodeId,
-                                          @Pattern(regexp = "[A-Za-z0-9_-]+") String cursor, @Min(1) @Max(100) Integer limit);
+                                          @Pattern(regexp = "[A-Za-z0-9_-]+") String cursor, @Min(1) Integer limit);
 
     EngineHumanTaskDTO getTask(@NotBlank @Pattern(regexp = "[^\\p{Cc}]{1,255}") String taskId);
 

@@ -1708,8 +1708,7 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 100,
-              "default": 20
+              "default": 50
             },
             "description": "Optional page size. Absence defaults to 20."
           },
@@ -5623,8 +5622,7 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 100,
-              "default": 20
+              "default": 50
             },
             "description": "Optional page size. Absence defaults to 20."
           },
@@ -6511,8 +6509,7 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 100,
-              "default": 20
+              "default": 50
             },
             "description": "Optional page size. Absence defaults to 20."
           },

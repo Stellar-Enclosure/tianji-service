@@ -307,7 +307,15 @@ class AgentRunHttpTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].runId").value("run-1"));
         verify(guard).requireExecution(TianjiAgentPermissions.LIST_API);
         verify(ledger).list(ACTOR, new ListAgentRunsQuery("cursor", 2));
-        mvc.perform(get(BASE).param("limit", "101")).andExpect(status().isBadRequest());
+        when(ledger.list(ACTOR, new ListAgentRunsQuery(null, 1000)))
+                .thenReturn(new AgentRunPageDTO(List.of(), null));
+        mvc.perform(get(BASE).param("limit", "1000")).andExpect(status().isOk());
+        verify(ledger).list(ACTOR, new ListAgentRunsQuery(null, 1000));
+        when(ledger.list(ACTOR, new ListAgentRunsQuery(null, 50)))
+                .thenReturn(new AgentRunPageDTO(List.of(), null));
+        mvc.perform(get(BASE)).andExpect(status().isOk());
+        verify(ledger).list(ACTOR, new ListAgentRunsQuery(null, 50));
+        mvc.perform(get(BASE).param("limit", "0")).andExpect(status().isBadRequest());
     }
 
     @Test

@@ -269,11 +269,11 @@ class TianjiAgenticFlowAndChatServiceTest {
         var renamed = chatService.updateChat(actor, created.chatId(), new UpdateChatCommand("星垣代号测试会话", null));
         assertThat(renamed.title()).isEqualTo("星垣代号测试会话");
 
-        var list = chatService.listChats(actor, 20);
+        var list = chatService.listChats(actor, 500);
         assertThat(list).hasSize(1);
 
         chatService.deleteChat(actor, created.chatId());
-        assertThat(chatService.listChats(actor, 20)).isEmpty();
+        assertThat(chatService.listChats(actor, 500)).isEmpty();
     }
 
     @Test

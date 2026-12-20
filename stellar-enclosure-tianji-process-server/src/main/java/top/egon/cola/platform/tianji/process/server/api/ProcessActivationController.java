@@ -115,7 +115,7 @@ public class ProcessActivationController {
         }
         String command = parameter(parameters, "commandId", "[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}");
         String cursor = parameter(parameters, "cursor", "[A-Za-z0-9_-]{1,2048}");
-        String limit = parameter(parameters, "limit", "(?:[1-9][0-9]?|100)");
+        String limit = parameter(parameters, "limit", "[1-9][0-9]*");
         if (command != null && cursor != null) throw invalid();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(service.list(actor, definitionKey, command, limit == null ? null : Integer.valueOf(limit), cursor));

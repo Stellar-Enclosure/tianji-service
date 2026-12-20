@@ -314,7 +314,7 @@ public class ProcessNodeExecutionStore {
     public List<ProcessNodeExecutionBO> list(long tenantId, String instanceId, String nodeId, Instant notAfter,
                                             NodePageKeyVO after, int limit) {
         requireTransaction();
-        if (limit < 1 || limit > 101 || notAfter == null) throw new IllegalArgumentException("Invalid automation node page");
+        if (limit < 1 || notAfter == null) throw new IllegalArgumentException("Invalid automation node page");
         StringBuilder sql = new StringBuilder("SELECT ").append(COLUMNS).append(" FROM ").append(table).append(SCOPED)
                 .append(" AND started_at<=?");
         var parameters = new ArrayList<>(List.of((Object) tenantId, instanceId, utc(notAfter)));

@@ -57,13 +57,13 @@ public final class HttpProcessActivationClient implements ProcessActivationClien
             filters.put("commandId", commandId);
         }
         if (limit != null) {
-            require(limit >= 1 && limit <= 100);
+            require(limit >= 1);
             filters.put("limit", limit.toString());
         }
         if (cursor != null) filters.put("cursor", cursor);
         var response = transport.send("GET", path(definitionKey), filters, null, 0, 200, MAX_STANDARD_RESPONSE_BYTES, Set.of());
         return AutomationResponseCodec.activations(response, value -> definitionKey.equals(value.getDefinitionKey())
-                && value.getItems().size() <= (limit == null ? 20 : limit)
+                && value.getItems().size() <= (limit == null ? 50 : limit)
                 && (commandId == null || value.getNextCursor() == null && value.getItems().size() <= 1
                         && value.getItems().stream().allMatch(item -> commandId.equals(item.getCommandId())))
                 && consistentCurrentReceipt(value));

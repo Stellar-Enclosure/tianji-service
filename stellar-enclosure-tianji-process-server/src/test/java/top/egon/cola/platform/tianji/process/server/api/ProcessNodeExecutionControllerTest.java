@@ -168,12 +168,20 @@ class ProcessNodeExecutionControllerTest {
         mvc.perform(get(NODES).param("nodeId", "extract").param("limit", "2"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].agentRunId").value("run-2"))
                 .andExpect(jsonPath("$.items[0].output.approved").value(true));
+        when(nodes.list(20, "instance-1", "extract", OBSERVED.plusSeconds(1), null, 51))
+                .thenReturn(List.of(newest));
+        mvc.perform(get(NODES).param("nodeId", "extract"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1));
+        when(nodes.list(20, "instance-1", "extract", OBSERVED.plusSeconds(1), null, 1001))
+                .thenReturn(List.of(newest));
+        mvc.perform(get(NODES).param("nodeId", "extract").param("limit", "1000"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1));
     }
 
     @Test
     void queryRejectsUnknownDuplicateOrUnboundedValuesAndBody() throws Exception {
         for (var request : List.of(get(NODES).param("cursor", "bad=="), get(NODES).param("cursor", "x".repeat(2049)),
-                get(NODES).param("nodeId", "1wrong"), get(NODES).param("limit", "0"), get(NODES).param("limit", "101"),
+                get(NODES).param("nodeId", "1wrong"), get(NODES).param("limit", "0"),
                 get(NODES).param("limit", "01"), get(NODES).param("limit", "2", "2"), get(NODES).param("role", "observer"),
                 get(NODES).contentType(MediaType.APPLICATION_JSON).content("{}"))) {
             mvc.perform(request).andExpect(status().isBadRequest())
@@ -258,7 +266,7 @@ class ProcessNodeExecutionControllerTest {
         when(instances.observeAutomation(OBSERVER, "instance-1", OBSERVE_ONLY)).thenReturn(active);
         when(bindings.find(20, "instance-1")).thenReturn(Optional.of(binding));
         when(nodes.now()).thenReturn(OBSERVED);
-        when(nodes.list(20, "instance-1", null, OBSERVED, null, 21)).thenReturn(List.of(node));
+        when(nodes.list(20, "instance-1", null, OBSERVED, null, 51)).thenReturn(List.of(node));
         when(retryAuthorization.refresh(OWNER)).thenReturn(OBSERVED.plusSeconds(1), OBSERVED.plusSeconds(1), OBSERVED);
         when(retryAuthorization.refresh(OBSERVER)).thenReturn(OBSERVED.plusSeconds(1));
         when(retries.canOfferRetry(OWNER, binding, node, OBSERVED)).thenReturn(true, false);
@@ -367,7 +375,7 @@ class ProcessNodeExecutionControllerTest {
         verifyNoInteractions(nodes);
         when(bindings.find(20, "instance-1")).thenReturn(Optional.of(binding()));
         when(nodes.now()).thenReturn(OBSERVED);
-        when(nodes.list(20, "instance-1", null, OBSERVED, null, 21))
+        when(nodes.list(20, "instance-1", null, OBSERVED, null, 51))
                 .thenReturn(List.of(row("occ-2", 2, "run-2", LATEST).setConfigurationSha256("b".repeat(64))));
         mvc.perform(get(NODES)).andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("TIANJI_DEPENDENCY_UNAVAILABLE"));

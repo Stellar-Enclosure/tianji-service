@@ -97,6 +97,7 @@ class ProcessDraftControllerTest {
                 .content(new DraftContentVO(null, " { ", null, null, null)).build();
         when(service.get(OWNER, "pd-one", "create-1")).thenReturn(detail);
         when(service.list(OWNER, null, "EDITING", 1, null, null)).thenReturn(new ProcessDraftPageDTO(NOW, List.of(summary), null));
+        when(service.list(OWNER, null, "EDITING", 1000, null, null)).thenReturn(new ProcessDraftPageDTO(NOW, List.of(summary), null));
         when(service.save(eq(OWNER), eq("pd-one"), any(SaveProcessDraftCommand.class)))
                 .thenReturn(new DraftMutationResultDTO("pd-one", DraftMutationResultDTO.StateEnum.EDITING, 2, HASH, NOW, "save-1"));
         when(service.discard(eq(OWNER), eq("pd-one"), any(DiscardProcessDraftCommand.class)))
@@ -112,6 +113,8 @@ class ProcessDraftControllerTest {
                 .andExpect(header().string("Cache-Control", "no-store")).andExpect(jsonPath("$.revision").value(2));
         mvc.perform(get(LIST).param("state", "EDITING").param("limit", "1")).andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store")).andExpect(jsonPath("$.items[0].draftId").value("pd-one"));
+        mvc.perform(get(LIST).param("state", "EDITING").param("limit", "1000")).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"));
         mvc.perform(post(DRAFT + "/discard-commands").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"commandId\":\"discard-1\",\"expectedRevision\":2}"))
                 .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
@@ -123,7 +126,7 @@ class ProcessDraftControllerTest {
         verify(access).require("tianji.api.process.draft.create.v2");
         verify(access).require("tianji.api.process.draft.get.v2");
         verify(access).require("tianji.api.process.draft.save.v2");
-        verify(access).require("tianji.api.process.draft.list.v2");
+        verify(access, times(2)).require("tianji.api.process.draft.list.v2");
         verify(access).require("tianji.api.process.draft.discard.v2");
     }
 

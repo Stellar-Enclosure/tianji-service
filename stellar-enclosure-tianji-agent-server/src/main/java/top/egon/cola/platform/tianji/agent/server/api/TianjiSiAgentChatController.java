@@ -4,7 +4,6 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -104,7 +103,7 @@ public class TianjiSiAgentChatController {
     @RequiresPermissions(codes = TianjiAgentPermissions.READ)
     @GetMapping
     public ResponseEntity<Map<String, Object>> listChats(
-            @RequestParam(name = "limit", defaultValue = "30") @Min(1) @Max(100) int limit) {
+            @RequestParam(name = "limit", defaultValue = "50") @Min(1) int limit) {
         var actor = access.require(TianjiAgentPermissions.CHAT_LIST_API).actor();
         List<ChatSessionSummaryVO> items = chatService.listChats(actor, limit);
         return ResponseEntity.ok()

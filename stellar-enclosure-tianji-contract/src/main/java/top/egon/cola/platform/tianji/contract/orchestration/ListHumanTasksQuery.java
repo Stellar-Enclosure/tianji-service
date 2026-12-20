@@ -10,7 +10,7 @@ public record ListHumanTasksQuery(HumanTaskScopeTypeEnum scopeType, HumanTaskSel
         if (scopeId != null) scopeId = OrchestrationChecks.id(scopeId, 255);
         if (taskDefinitionKey != null) taskDefinitionKey = OrchestrationChecks.definition(taskDefinitionKey);
         if (afterTaskId != null) afterTaskId = OrchestrationChecks.id(afterTaskId, 255);
-        if (limit < 1 || limit > 50) throw OrchestrationChecks.invalid();
+        if (limit < 1) throw OrchestrationChecks.invalid();
     }
     @Override public String toString() { return "ListHumanTasksQuery[redacted]"; }
 }

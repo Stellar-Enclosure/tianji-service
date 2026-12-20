@@ -1,7 +1,6 @@
 package top.egon.cola.platform.tianji.process.server.release;
 
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -149,11 +148,11 @@ public class AutomationActivationService {
     }
 
     public ActivationPageDTO list(@NotNull ProcessActor actor, @NotNull @Pattern(regexp = DEFINITION_KEY) String definitionKey,
-                                  @Pattern(regexp = COMMAND_ID) String commandId, @Min(1) @Max(100) Integer limit,
+                                  @Pattern(regexp = COMMAND_ID) String commandId, @Min(1) Integer limit,
                                   @Size(min = 1, max = 2048) String cursor) {
         verify(actor, false);
-        int pageSize = limit == null ? 20 : limit;
-        if (!matches(definitionKey, DEFINITION_KEY) || pageSize < 1 || pageSize > 100
+        int pageSize = limit == null ? 50 : limit;
+        if (!matches(definitionKey, DEFINITION_KEY) || pageSize < 1
                 || commandId != null && (!matches(commandId, COMMAND_ID) || cursor != null)) throw invalid();
         var boundary = cursor == null ? null : decodeCursor(actor.tenantId(), definitionKey, cursor);
         return Objects.requireNonNull(readSnapshot().execute(status -> readPage(actor, definitionKey, commandId, pageSize, boundary)));

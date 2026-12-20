@@ -261,8 +261,8 @@ public class ProcessNodeExecutionController {
         var values = request.getParameterMap();
         if (!PARAMS.containsAll(values.keySet()) || values.values().stream().anyMatch(value -> value.length != 1)) throw invalid();
         String nodeId = parameter(values, "nodeId", NODE_ID);
-        String limit = parameter(values, "limit", "(?:[1-9][0-9]?|100)");
-        return new QueryVO(nodeId, limit == null ? 20 : Integer.parseInt(limit), parameter(values, "cursor", CURSOR));
+        String limit = parameter(values, "limit", "[1-9][0-9]*");
+        return new QueryVO(nodeId, limit == null ? 50 : Integer.parseInt(limit), parameter(values, "cursor", CURSOR));
     }
 
     private static String parameter(Map<String, String[]> parameters, String name, String pattern) {

@@ -106,14 +106,14 @@ public final class HttpProcessDraftClient implements ProcessDraftClient, AutoClo
             filters.put("state", state);
         }
         if (limit != null) {
-            require(limit >= 1 && limit <= 100);
+            require(limit >= 1);
             filters.put("limit", limit.toString());
         }
         if (cursor != null) filters.put("cursor", cursor);
         var response = transport.send("GET", DRAFTS, filters, null, 0, 200, MAX_STANDARD_RESPONSE_BYTES, Set.of());
         return AutomationResponseCodec.drafts(response, page -> {
             if (creationCommandId != null) return page.getItems().size() <= 1 && page.getNextCursor() == null;
-            if (page.getItems().size() > (limit == null ? 20 : limit)) return false;
+            if (page.getItems().size() > (limit == null ? 50 : limit)) return false;
             String expectedState = state == null ? "EDITING" : state;
             var seen = new HashSet<String>();
             DraftSummaryDTO previous = null;

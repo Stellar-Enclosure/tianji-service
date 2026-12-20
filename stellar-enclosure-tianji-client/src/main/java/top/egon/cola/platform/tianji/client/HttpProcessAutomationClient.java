@@ -101,12 +101,12 @@ public final class HttpProcessAutomationClient implements ProcessAutomationClien
             filters.put("cursor", cursor);
         }
         if (limit != null) {
-            AutomationHttpTransport.require(limit >= 1 && limit <= 100);
+            AutomationHttpTransport.require(limit >= 1);
             filters.put("limit", limit.toString());
         }
         var response = read(instancePath(instanceId) + "/node-executions", filters, MAX_STANDARD_RESPONSE_BYTES);
         return decode(response, ProcessNodeExecutionPageDTO.class, HttpProcessAutomationClient::nodePage,
-                result -> hasScopedNodes(result, instanceId, nodeId, limit == null ? 20 : limit));
+                result -> hasScopedNodes(result, instanceId, nodeId, limit == null ? 50 : limit));
     }
 
     @Override public EngineHumanTaskDTO getTask(String taskId) {

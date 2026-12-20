@@ -37,7 +37,9 @@ class HumanTaskContractTest {
 
     @Test void bounded_selection_and_empty_continuation_do_not_grant_admin_or_cross_scope_visibility() {
         var query = new ListHumanTasksQuery(HumanTaskScopeTypeEnum.PROCESS, HumanTaskSelectionEnum.ALL, null, null, null, null, 50);
-        assertEquals(50, query.limit()); assertThrows(IllegalArgumentException.class, () -> new ListHumanTasksQuery(HumanTaskScopeTypeEnum.PROCESS, HumanTaskSelectionEnum.ALL, null, null, null, null, 51));
+        assertEquals(50, query.limit());
+        assertEquals(1000, new ListHumanTasksQuery(HumanTaskScopeTypeEnum.PROCESS, HumanTaskSelectionEnum.ALL, null, null, null, null, 1000).limit());
+        assertThrows(IllegalArgumentException.class, () -> new ListHumanTasksQuery(HumanTaskScopeTypeEnum.PROCESS, HumanTaskSelectionEnum.ALL, null, null, null, null, 0));
         var empty = new HumanTaskPageDTO(HumanTaskScopeTypeEnum.PROCESS, HumanTaskSelectionEnum.CANDIDATE, List.of(), "scanned"); assertEquals("scanned", empty.nextAfterTaskId());
         assertThrows(IllegalArgumentException.class, () -> new HumanTaskPageDTO(HumanTaskScopeTypeEnum.PROCESS, HumanTaskSelectionEnum.ALL, List.of(task(HumanTaskScopeTypeEnum.CASE, false, false)), null));
         assertThrows(IllegalArgumentException.class, () -> new HumanTaskPageDTO(HumanTaskScopeTypeEnum.PROCESS, HumanTaskSelectionEnum.ASSIGNED, List.of(task(HumanTaskScopeTypeEnum.PROCESS, false, false)), null));

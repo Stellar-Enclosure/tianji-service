@@ -152,7 +152,7 @@ public class ProcessDraftController {
         String state = value(params, "state", "EDITING|PUBLISHED|DISCARDED");
         String groupCode = value(params, "groupCode", ProcessTaxonomyService.GROUP_CODE);
         String typeCode = value(params, "typeCode", ProcessTaxonomyService.TYPE_CODE);
-        String rawLimit = value(params, "limit", "(?:[1-9][0-9]?|100)");
+        String rawLimit = value(params, "limit", "[1-9][0-9]*");
         String cursor = value(params, "cursor", "[A-Za-z0-9_-]{1,2048}");
         String create = value(params, "creationCommandId", ProcessDraftService.COMMAND_ID);
         if (create != null && (definitionKey != null || state != null || groupCode != null || typeCode != null || cursor != null)) {

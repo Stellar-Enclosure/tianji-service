@@ -128,8 +128,13 @@ class ProcessActivationControllerTest {
                 .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.current.revision").value(2)).andExpect(jsonPath("$.current.releaseVersion").value("review-v2"))
                 .andExpect(jsonPath("$.items[0].revision").value(1)).andExpect(jsonPath("$.nextCursor").value(nullValue()));
+        when(service.list(USER, "review", null, 1000, null))
+                .thenReturn(new ActivationPageDTO("review", NOW.plusSeconds(2), latest, List.of(original), null));
+        mvc.perform(get(PATH).param("limit", "1000"))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"));
         verify(service, times(2)).activate(USER, "review", command);
         verify(service).list(USER, "review", "activate-1", null, null);
+        verify(service).list(USER, "review", null, 1000, null);
     }
 
     @Test
@@ -162,7 +167,7 @@ class ProcessActivationControllerTest {
                 .andExpect(status().isPayloadTooLarge()).andExpect(jsonPath("$.code").value("TIANJI_REQUEST_TOO_LARGE"));
         mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(COMMAND).param("actor", "foreign"))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("TIANJI_INVALID_COMMAND"));
-        for (var invalid : List.of(get(PATH).param("limit", "01"), get(PATH).param("limit", "101"),
+        for (var invalid : List.of(get(PATH).param("limit", "01"), get(PATH).param("limit", "0"),
                 get(PATH).param("limit", "5", "5"), get(PATH).param("tenantId", "21"),
                 get(PATH).param("cursor", "x".repeat(2049)), get(PATH).param("commandId", "activate-1").param("cursor", "a"),
                 get(PATH.replace("/review/", "/9-invalid/")),
