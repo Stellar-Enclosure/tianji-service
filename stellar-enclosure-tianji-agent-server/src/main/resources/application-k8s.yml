@@ -81,6 +81,10 @@ egon:
     component:
       transactional-outbox:
         enabled: ${TIANJI_AGENT_OUTBOX_ENABLED:false}
+        # On a single CPU the first reactive state machine can exceed the starter's 100 ms default.
+        state-machine:
+          execution-timeout: 3s
+          claim-evaluation-timeout: 5s
         storage:
           type: JDBC
           jdbc:

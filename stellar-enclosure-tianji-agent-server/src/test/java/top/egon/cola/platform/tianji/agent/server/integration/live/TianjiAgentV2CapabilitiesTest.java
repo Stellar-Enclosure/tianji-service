@@ -18,6 +18,7 @@ import top.egon.cola.component.agentflow.runtime.SpringAiModelAdapterFactory;
 import top.egon.cola.component.llmclient.adapter.YuhengSpringAiChatModel;
 import top.egon.cola.component.llmclient.properties.YuhengLlmClientProperties;
 import top.egon.cola.platform.tianji.agent.domain.TrustedAgentActor;
+import top.egon.cola.component.outbox.common.exception.OutboxStateMachineException;
 import top.egon.cola.platform.tianji.agent.server.api.AgentApiErrors;
 import top.egon.cola.platform.tianji.agent.server.api.TianjiAgentExtensionController;
 import top.egon.cola.platform.tianji.agent.server.api.TianjiSiAgentChatController;
@@ -77,6 +78,7 @@ class TianjiAgentV2CapabilitiesTest {
     private final List<JsonNode> observations = new CopyOnWriteArrayList<>();
     private volatile boolean projectTurn;
     private volatile boolean failModel;
+    private volatile boolean failAdmission;
     private final List<String> sandboxPayloads = new CopyOnWriteArrayList<>();
     private final List<String> selfInstallPayloads = new CopyOnWriteArrayList<>();
     private final List<String> shareRequestPayloads = new CopyOnWriteArrayList<>();
@@ -308,6 +310,29 @@ class TianjiAgentV2CapabilitiesTest {
     }
 
     @Test
+    void outboxFailureBeforeTheFirstFrameIsReportedAsUnavailableAndDoesNotStartTheModel() throws Exception {
+        failAdmission = true;
+        RuntimeHarness h = buildHarness();
+        authenticateChatUser();
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new TianjiSiAgentChatController(h.chatService, h.access))
+                .addFilters(new VerifiedAgentIssuerFilter()).setControllerAdvice(new AgentApiErrors()).build();
+        String chats = "/api/tianji/v1/agent-runs/chats";
+        var created = mvc.perform(post(chats).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"agentKey\":\"portal-general-assistant\"}"))
+                .andExpect(status().isCreated()).andReturn();
+        String chatId = objectMapper.readTree(created.getResponse().getContentAsByteArray()).path("chatId").asText();
+        var response = mvc.perform(post(chats + "/" + chatId + "/messages:stream")
+                        .accept(MediaType.TEXT_EVENT_STREAM).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"clientMessageId\":\"outbox-timeout\",\"message\":\"查看项目\"}"))
+                .andExpect(status().isServiceUnavailable()).andReturn().getResponse();
+        assertThat(response.getContentAsString()).contains("TIANJI_DEPENDENCY_UNAVAILABLE")
+                .doesNotContain("internal state-machine diagnostic", "event: run_started");
+        assertThat(llmPayloads).isEmpty();
+        assertThat(sandboxPayloads).isEmpty();
+        assertThat(observations).isEmpty();
+    }
+
+    @Test
     void persistsProjectAcrossToolCallsAndExposesOnlyObservedResultOfTheRequestedFile() throws Exception {
         projectTurn = true;
         RuntimeHarness h = buildHarness();
@@ -421,7 +446,13 @@ class TianjiAgentV2CapabilitiesTest {
         TianjiSiAgentFlowExecutionService execService = new TianjiSiAgentFlowExecutionService(
                 tianshuClient, yaoguangClient, chatModel, flowFactory, null, props, objectMapper, null,
                 yuhengCapClient, sandboxClient, storageService, onboardingService,
-                new TianjiObservationService(objectMapper, observations::add));
+                new TianjiObservationService(objectMapper, event -> {
+                    if (failAdmission) {
+                        throw new OutboxStateMachineException("OUTBOX_FSM_EXECUTION_TIMEOUT", true,
+                                "internal state-machine diagnostic");
+                    }
+                    observations.add(event);
+                }));
         TianjiSiAgentChatRepository repo = new TianjiSiAgentChatRepository(null, objectMapper);
         TianjiSiAgentChatService chatService = new TianjiSiAgentChatService(
                 repo, execService, storageService, props, objectMapper);
