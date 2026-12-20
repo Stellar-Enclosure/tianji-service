@@ -54,115 +54,98 @@ public class TianshuSiCatalogHttpClient {
     }
 
     public List<SiAgentSummaryVO> listPublishedAgents(long tenantId) {
-        List<JsonNode> rawItems = queryVisibleOrFallback(tenantId, "AGENT", currentActingUserId(), false);
-        List<SiAgentSummaryVO> result = new ArrayList<>();
-        for (JsonNode item : rawItems) {
-            long resourceId = item.path("id").asLong(0L);
-            String resourceKey = textOrNull(item.path("resourceKey"));
-            if (resourceId <= 0L || resourceKey == null) {
-                continue;
-            }
-            long activeVersion = item.path("currentVersionNo").asLong(item.path("lastVersionNo").asLong(1L));
-            String specJson = textOrNull(item.path("specJson"));
-            String digestSha256 = textOrNull(item.path("contentSha256"));
-            if (activeVersion > 0L) {
-                Optional<JsonNode> versionNode = fetchVersion(tenantId, resourceId, activeVersion);
-                if (versionNode.isPresent()) {
-                    String versionSpec = textOrNull(versionNode.get().path("specJson"));
-                    String versionDigest = textOrNull(versionNode.get().path("digestSha256"));
-                    if (versionSpec != null) {
-                        specJson = versionSpec;
-                    }
-                    if (versionDigest != null) {
-                        digestSha256 = versionDigest;
-                    }
-                }
-            }
-            JsonNode spec = parseJsonObject(specJson);
-            String modelKey = textOrNull(spec.path("modelKey"));
-            List<String> promptKeys = readStringList(spec.path("promptKeys"));
-            List<String> skillKeys = readStringList(spec.path("skillKeys"));
-            List<String> mcpServerKeys = readStringList(spec.path("mcpServerKeys"));
-            List<String> subAgentKeys = readSubAgentKeys(spec);
-            List<String> capabilities = readStringList(spec.path("capabilities"));
-            boolean ragEnabled = capabilities.stream().anyMatch(c ->
-                    "RAG".equalsIgnoreCase(c) || "KNOWLEDGE_SEARCH".equalsIgnoreCase(c) || "YAOGUANG_RAG".equalsIgnoreCase(c))
-                    || mcpServerKeys.stream().anyMatch(k -> k.toLowerCase(Locale.ROOT).contains("yaoguang")
-                    || k.toLowerCase(Locale.ROOT).contains("rag"));
-            result.add(new SiAgentSummaryVO(
-                    resourceId,
-                    resourceKey,
-                    textOrDefault(item.path("displayName"), resourceKey),
-                    textOrDefault(item.path("description"), ""),
-                    textOrDefault(item.path("envCode"), properties.getTianshuEnvCode()),
-                    Math.max(1L, activeVersion),
-                    digestSha256 == null ? "0".repeat(64) : digestSha256,
-                    modelKey == null ? properties.getDefaultModel() : modelKey,
-                    textOrDefault(spec.path("systemInstruction"), ""),
-                    promptKeys,
-                    skillKeys,
-                    mcpServerKeys,
-                    subAgentKeys,
-                    capabilities,
-                    ragEnabled,
-                    readMap(spec.path("inputSchema")),
-                    readMap(spec.path("outputSchema")),
-                    readStringList(item.path("tags"))
-            ));
-        }
-        return List.copyOf(result);
+        return queryVisibleOrFallback(tenantId, "AGENT", currentActingUserId(), false).stream()
+                .map(item -> publication(tenantId, item, null))
+                .flatMap(Optional::stream)
+                .map(AgentPublicationVO::summary)
+                .toList();
     }
+
+    /** The resource card's specJson can be an unpublished edit even while lifecycleStatus is PUBLISHED. */
+    private Optional<AgentPublicationVO> publication(long tenantId, JsonNode item, @Nullable Long pin) {
+        long resourceId = item.path("id").asLong(0L);
+        String key = textOrNull(item.path("resourceKey"));
+        long active = item.path("currentVersionNo").asLong(0L);
+        if (resourceId <= 0L || key == null || active <= 0L
+                || !"PUBLISHED".equals(item.path("lifecycleStatus").asText("PUBLISHED"))
+                || !"AGENT".equals(item.path("kind").asText("AGENT"))) {
+            return Optional.empty();
+        }
+        long selected = pin != null && pin > 0L ? pin : active;
+        JsonNode version;
+        if (active == selected && item.hasNonNull("publishedVersion")) {
+            // This snapshot came through Tianshu's actor-visible catalog, resolved in its owner's tenant.
+            version = item.path("publishedVersion");
+            if (!"PUBLISHED".equals(item.path("lifecycleStatus").asText())
+                    || !"AGENT".equals(item.path("kind").asText())
+                    || item.path("currentVersionId").asLong(0L) <= 0L
+                    || !version.path("digestSha256").asText("").matches("[0-9a-fA-F]{64}")) {
+                return Optional.empty();
+            }
+        } else {
+            // Only tenant-owned versions can be read using the caller's tenant. Never switch tenant
+            // to obtain a missing platform snapshot or substitute the active version for a missing pin.
+            if ("PLATFORM".equals(item.path("visibilityScope").asText())) {
+                return Optional.empty();
+            }
+            version = fetchVersion(tenantId, resourceId, selected).orElse(null);
+        }
+        if (version == null || !Long.toString(resourceId).equals(version.path("resourceId").asText())
+                || !Long.toString(selected).equals(version.path("versionNo").asText())
+                || (active == selected && item.hasNonNull("currentVersionId")
+                    && !item.path("currentVersionId").asText().equals(version.path("id").asText()))
+                || !"AGENT".equals(version.path("kind").asText())
+                || !version.path("specJson").isTextual()) {
+            return Optional.empty();
+        }
+        JsonNode spec = parseJsonObject(version.path("specJson").asText());
+        String model = textOrNull(spec.path("modelKey"));
+        if (model == null || !spec.path("modelKey").isTextual()) {
+            return Optional.empty();
+        }
+        List<String> mcpKeys = readStringList(spec.path("mcpServerKeys"));
+        List<String> capabilities = readStringList(spec.path("capabilities"));
+        boolean ragEnabled = capabilities.stream().anyMatch(c ->
+                "RAG".equalsIgnoreCase(c) || "KNOWLEDGE_SEARCH".equalsIgnoreCase(c) || "YAOGUANG_RAG".equalsIgnoreCase(c))
+                || mcpKeys.stream().anyMatch(k -> k.toLowerCase(Locale.ROOT).contains("yaoguang")
+                || k.toLowerCase(Locale.ROOT).contains("rag"));
+        var summary = new SiAgentSummaryVO(resourceId, key,
+                textOrDefault(item.path("displayName"), key),
+                textOrDefault(item.path("description"), ""),
+                textOrDefault(item.path("envCode"), properties.getTianshuEnvCode()),
+                selected, textOrDefault(version.path("digestSha256"), "0".repeat(64)), model,
+                textOrDefault(spec.path("systemInstruction"), ""),
+                readStringList(spec.path("promptKeys")), readStringList(spec.path("skillKeys")), mcpKeys,
+                readSubAgentKeys(spec), capabilities, ragEnabled,
+                readMap(spec.path("inputSchema")), readMap(spec.path("outputSchema")), readStringList(item.path("tags")));
+        var runtime = spec.path("runtime");
+        return Optional.of(new AgentPublicationVO(summary,
+                runtime.path("maxTokens").isInt() ? runtime.path("maxTokens").asInt() : 2048,
+                runtime.path("temperature").isNumber() ? runtime.path("temperature").asDouble() : 0.2d,
+                TianjiSandboxPolicyVO.read(spec)));
+    }
+
+    private record AgentPublicationVO(SiAgentSummaryVO summary, int maxTokens, double temperature,
+                                      TianjiSandboxPolicyVO sandbox) { }
 
     public Optional<ResolvedSiAgentVO> resolveAgentBundle(long tenantId, String agentKey, @Nullable Long requestedVersion) {
         if (agentKey == null || agentKey.isBlank()) {
             return Optional.empty();
         }
-        List<SiAgentSummaryVO> agents = listPublishedAgents(tenantId);
-        SiAgentSummaryVO matched = agents.stream()
-                .filter(a -> agentKey.trim().equals(a.resourceKey()))
-                .findFirst()
-                .orElse(null);
-        if (matched == null) {
+        var publication = queryVisibleOrFallback(tenantId, "AGENT", currentActingUserId(), false).stream()
+                .filter(item -> agentKey.trim().equals(textOrNull(item.path("resourceKey"))))
+                .findFirst().flatMap(item -> publication(tenantId, item, requestedVersion)).orElse(null);
+        if (publication == null) {
             return Optional.empty();
         }
-        long targetVersion = requestedVersion != null && requestedVersion > 0L ? requestedVersion : matched.version();
-        String specJson = null;
-        String digestSha256 = matched.contentSha256();
-        Optional<JsonNode> versionNode = fetchVersion(tenantId, matched.resourceId(), targetVersion);
-        if (versionNode.isPresent()) {
-            specJson = textOrNull(versionNode.get().path("specJson"));
-            String vd = textOrNull(versionNode.get().path("digestSha256"));
-            if (vd != null) {
-                digestSha256 = vd;
-            }
-        }
-        JsonNode spec = specJson != null ? parseJsonObject(specJson) : objectMapper.createObjectNode();
-        String systemInstruction = textOrDefault(spec.path("systemInstruction"), matched.systemInstruction());
-        String modelKey = textOrDefault(spec.path("modelKey"), matched.modelKey());
-        List<String> promptKeys = spec.has("promptKeys") ? readStringList(spec.path("promptKeys")) : matched.promptKeys();
-        List<String> skillKeys = spec.has("skillKeys") ? readStringList(spec.path("skillKeys")) : matched.skillKeys();
-        List<String> mcpServerKeys = spec.has("mcpServerKeys") ? readStringList(spec.path("mcpServerKeys")) : matched.mcpServerKeys();
-        List<String> subAgentKeys = (spec.has("subAgentKeys") || spec.has("delegateAgentKeys"))
-                ? readSubAgentKeys(spec)
-                : matched.subAgentKeys();
-        List<String> capabilities = spec.has("capabilities") ? readStringList(spec.path("capabilities")) : matched.capabilities();
-        boolean ragEnabled = capabilities.stream().anyMatch(c ->
-                "RAG".equalsIgnoreCase(c) || "KNOWLEDGE_SEARCH".equalsIgnoreCase(c) || "YAOGUANG_RAG".equalsIgnoreCase(c))
-                || mcpServerKeys.stream().anyMatch(k -> k.toLowerCase(Locale.ROOT).contains("yaoguang")
-                || k.toLowerCase(Locale.ROOT).contains("rag"))
-                || matched.ragEnabled();
-
-        Integer maxTokens = spec.path("runtime").path("maxTokens").isInt()
-                ? spec.path("runtime").path("maxTokens").asInt() : 2048;
-        Double temperature = spec.path("runtime").path("temperature").isNumber()
-                ? spec.path("runtime").path("temperature").asDouble() : 0.2d;
-
-        List<ResolvedSnippetVO> prompts = resolvePromptSnippets(tenantId, promptKeys);
-        List<ResolvedSkillBundleVO> visibleSkillBundles = resolveVisibleSkillBundles(tenantId, skillKeys);
+        var summary = publication.summary();
+        String systemInstruction = summary.systemInstruction();
+        List<ResolvedSnippetVO> prompts = resolvePromptSnippets(tenantId, summary.promptKeys());
+        List<ResolvedSkillBundleVO> visibleSkillBundles = resolveVisibleSkillBundles(tenantId, summary.skillKeys());
         List<ResolvedSnippetVO> legacySkillSnippets = visibleSkillBundles.stream()
                 .map(b -> new ResolvedSnippetVO("SKILL", b.skillKey(), b.version(), b.skillMarkdown()))
                 .toList();
-        List<ResolvedSiMcpServerVO> dynamicVisibleMcps = resolveDynamicVisibleMcps(tenantId, mcpServerKeys);
+        List<ResolvedSiMcpServerVO> dynamicVisibleMcps = resolveDynamicVisibleMcps(tenantId, summary.mcpServerKeys());
 
         StringBuilder composed = new StringBuilder();
         if (systemInstruction != null && !systemInstruction.isBlank()) {
@@ -214,37 +197,9 @@ public class TianshuSiCatalogHttpClient {
             composed.append("You are an enterprise AI assistant in Stellar Enclosure. Be accurate, concise, and cite retrieved evidence.");
         }
 
-        SiAgentSummaryVO summary = new SiAgentSummaryVO(
-                matched.resourceId(),
-                matched.resourceKey(),
-                matched.displayName(),
-                matched.description(),
-                matched.envCode(),
-                targetVersion,
-                digestSha256,
-                modelKey,
-                systemInstruction,
-                promptKeys,
-                skillKeys,
-                mcpServerKeys,
-                subAgentKeys,
-                capabilities,
-                ragEnabled,
-                matched.inputSchema(),
-                matched.outputSchema(),
-                matched.tags()
-        );
         return Optional.of(new ResolvedSiAgentVO(
-                summary,
-                composed.toString(),
-                prompts,
-                legacySkillSnippets,
-                visibleSkillBundles,
-                dynamicVisibleMcps,
-                maxTokens,
-                temperature,
-                specJson == null || !spec.hasNonNull("modelKey")
-                        ? TianjiSandboxPolicyVO.DISABLED : TianjiSandboxPolicyVO.read(spec)));
+                summary, composed.toString(), prompts, legacySkillSnippets, visibleSkillBundles,
+                dynamicVisibleMcps, publication.maxTokens(), publication.temperature(), publication.sandbox()));
     }
 
     /**
@@ -659,7 +614,8 @@ public class TianshuSiCatalogHttpClient {
             @Nullable Long actingUserId,
             boolean onlyMine) {
         List<JsonNode> visible = queryVisibleEndpoint(tenantId, kind, actingUserId, onlyMine);
-        if (!visible.isEmpty() || onlyMine) {
+        // An empty user-visible Agent set cannot be broadened to the service's tenant-wide catalog.
+        if (!visible.isEmpty() || onlyMine || "AGENT".equalsIgnoreCase(kind)) {
             return visible;
         }
         if (kind == null) {
@@ -725,7 +681,8 @@ public class TianshuSiCatalogHttpClient {
                 return List.of();
             }
             JsonNode root = objectMapper.readTree(raw);
-            JsonNode data = root.path("data");
+            // Older catalogs returned a page instead of a data envelope on the same scoped URI.
+            JsonNode data = root.has("data") ? root.path("data") : root.path("records");
             if (data.isArray()) {
                 List<JsonNode> list = new ArrayList<>();
                 data.forEach(list::add);
@@ -733,7 +690,7 @@ public class TianshuSiCatalogHttpClient {
             }
             return List.of();
         } catch (Exception ex) {
-            log.debug("Tianshu /resources/visible fallback triggered tenant={} kind={} errorType={}",
+            log.debug("Tianshu /resources/visible unavailable tenant={} kind={} errorType={}",
                     tenantId, kind, ex.getClass().getSimpleName());
             return List.of();
         }
