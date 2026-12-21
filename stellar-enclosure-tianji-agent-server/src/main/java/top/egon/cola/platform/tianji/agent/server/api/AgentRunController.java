@@ -21,6 +21,7 @@ import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
 import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianji.agent.domain.AgentLedgerException;
 import top.egon.cola.platform.tianji.agent.infrastructure.persistence.AgentLedgerService;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiTurnContextService;
 import top.egon.cola.platform.tianji.agent.server.security.TianjiAgentAccess;
 import top.egon.cola.platform.tianji.agent.server.security.TianjiAgentPermissions;
 import top.egon.cola.platform.tianji.agent.server.security.TianjiExecutionGrantIssuer;
@@ -28,6 +29,7 @@ import top.egon.cola.platform.tianji.contract.agent.AgentErrorCodeEnum;
 import top.egon.cola.platform.tianji.contract.agent.AgentExecutionResult;
 import top.egon.cola.platform.tianji.contract.agent.AgentRunDTO;
 import top.egon.cola.platform.tianji.contract.agent.AgentRunPageDTO;
+import top.egon.cola.platform.tianji.contract.agent.AgentRunStatusEnum;
 import top.egon.cola.platform.tianji.contract.agent.CancelAgentRunCommand;
 import top.egon.cola.platform.tianji.contract.agent.CancelAgentRunResult;
 import top.egon.cola.platform.tianji.contract.agent.GetAgentRunQuery;
@@ -61,21 +63,31 @@ public class AgentRunController {
     private final AgentLedgerService ledger;
     private final TianjiAgentAccess access;
     private final TianjiExecutionGrantIssuer executionGrants;
+    private final ObjectProvider<TianjiTurnContextService> turnContextServices;
     private final boolean legacyDirectStartEnabled;
 
     public AgentRunController(AgentLedgerService ledger, TianjiAgentAccess access) {
         this.ledger = Objects.requireNonNull(ledger, "ledger");
         this.access = Objects.requireNonNull(access, "access");
         this.executionGrants = null;
+        this.turnContextServices = null;
         this.legacyDirectStartEnabled = true;
+    }
+
+    public AgentRunController(AgentLedgerService ledger, TianjiAgentAccess access,
+                              ObjectProvider<TianjiExecutionGrantIssuer> executionGrants,
+                              org.springframework.core.env.Environment environment) {
+        this(ledger, access, executionGrants, null, environment);
     }
 
     @Autowired
     public AgentRunController(AgentLedgerService ledger, TianjiAgentAccess access,
                               ObjectProvider<TianjiExecutionGrantIssuer> executionGrants,
+                              ObjectProvider<TianjiTurnContextService> turnContextServices,
                               org.springframework.core.env.Environment environment) {
         this.ledger = Objects.requireNonNull(ledger, "ledger");
         this.access = Objects.requireNonNull(access, "access");
+        this.turnContextServices = turnContextServices;
         this.legacyDirectStartEnabled = environment.getProperty(
                 "stellar.tianji.agent.legacy.direct-start.enabled", Boolean.class, true);
         boolean enabled = environment.getProperty("stellar.tianji.agent.execution-grants.enabled", Boolean.class, false);
@@ -151,7 +163,32 @@ public class AgentRunController {
     @GetMapping("/{runId}")
     public ResponseEntity<AgentRunDTO> get(@PathVariable String runId) {
         var actor = access.require(TianjiAgentPermissions.GET_API).actor();
-        return noStore(ledger.get(actor, new GetAgentRunQuery(runId)));
+        try {
+            return noStore(ledger.get(actor, new GetAgentRunQuery(runId)));
+        } catch (AgentLedgerException ledgerNotFound) {
+            if (ledgerNotFound.code() == AgentErrorCodeEnum.TIANJI_RESOURCE_NOT_FOUND
+                    && turnContextServices != null) {
+                TianjiTurnContextService ctxService = turnContextServices.getIfAvailable();
+                if (ctxService != null) {
+                    var manifest = ctxService.getOwnedManifest(actor, runId);
+                    return noStore(new AgentRunDTO(
+                            manifest.runId(),
+                            manifest.agentKey(),
+                            Math.max(1L, manifest.agentVersion()),
+                            manifest.chatId(),
+                            AgentRunStatusEnum.COMPLETED,
+                            null,
+                            false,
+                            1,
+                            1L,
+                            0L,
+                            null,
+                            manifest.createdAt(),
+                            manifest.createdAt()));
+                }
+            }
+            throw ledgerNotFound;
+        }
     }
 
     @Operation(operationId = "tianji.agent.run.result", summary = "Get agent run execution result")

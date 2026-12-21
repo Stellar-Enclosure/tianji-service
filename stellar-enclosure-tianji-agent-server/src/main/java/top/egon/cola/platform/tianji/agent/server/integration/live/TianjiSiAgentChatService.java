@@ -55,6 +55,8 @@ public class TianjiSiAgentChatService {
     private final TianjiAgentObjectStorageService storageService;
     private final TianjiIntegratedRuntimeProperties properties;
     private final ObjectMapper objectMapper;
+    @Nullable
+    private volatile TianjiConversationCompactionService compactionService;
     private final Map<String, ActiveStreamHandleVO> activeRuns = new ConcurrentHashMap<>();
 
     public TianjiSiAgentChatService(
@@ -79,6 +81,12 @@ public class TianjiSiAgentChatService {
                 .copy()
                 .findAndRegisterModules()
                 .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+    }
+
+    public TianjiSiAgentChatService withCompactionService(
+            @Nullable TianjiConversationCompactionService compactionService) {
+        this.compactionService = compactionService;
+        return this;
     }
 
     public ChatSessionDetailVO createChat(TrustedAgentActor actor, @Nullable CreateChatCommand command) {
@@ -128,7 +136,7 @@ public class TianjiSiAgentChatService {
                 .toList();
         return new ChatSessionDetailVO(
                 stored.chatId(), stored.title(), stored.agentKey(), stored.kbIds(),
-                hydrated, stored.revision(), stored.createdAt(), stored.updatedAt());
+                hydrated, stored.revision(), stored.createdAt(), stored.updatedAt(), stored.rollingSummary());
     }
 
     public TianjiWorkspaceService.WorkspaceInventoryVO workspace(
@@ -184,7 +192,8 @@ public class TianjiSiAgentChatService {
                 nextTitle,
                 current.agentKey(),
                 nextKbIds,
-                current.messages());
+                current.messages(),
+                current.rollingSummary());
         return repository.updateState(actor, current.chatId(), nextState, Instant.now());
     }
 
@@ -406,7 +415,8 @@ public class TianjiSiAgentChatService {
                             command.orchestrationMode(),
                             command.searchMode(),
                             session.messages(),
-                            userMessageId),
+                            userMessageId,
+                            TianjiConversationCompactionService.toSlot(session.rollingSummary())),
                     observer);
 
             String finalStatus = cancelledFlag.get() ? "CANCELLED" : result.status();
@@ -431,13 +441,21 @@ public class TianjiSiAgentChatService {
                     finalStatus,
                     Instant.now(), result.ragExecution());
 
+            // Re-read latest rollingSummary in case sync fallback compaction persisted an updated summary during executeInteractive
+            var latestRollingSummary = repository.findById(actor, session.chatId())
+                    .map(ChatSessionDetailVO::rollingSummary)
+                    .orElse(session.rollingSummary());
             List<ChatMessageVO> updatedMessages = appendBoundedMessages(session.messages(), userMessage, assistantMessage);
             ChatStateRecordVO nextState = new ChatStateRecordVO(
                     derivedTitle,
                     effectiveAgentKey,
                     effectiveKbIds,
-                    updatedMessages);
+                    updatedMessages,
+                    latestRollingSummary);
             ChatSessionDetailVO saved = repository.updateState(actor, session.chatId(), nextState, Instant.now());
+            if ("COMPLETED".equals(finalStatus) && compactionService != null) {
+                compactionService.schedulePostTurnCompactionIfNeeded(actor, saved.chatId(), effectiveAgentKey);
+            }
 
             if (observation != null) observation.finish(finalStatus, result.answer(), null);
             Map<String, Object> finishedPayload = new LinkedHashMap<>();

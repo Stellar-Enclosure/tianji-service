@@ -70,6 +70,28 @@ public class TianjiTurnContextAssembler {
         return encoding.countTokensOrdinary(text);
     }
 
+    public String truncateToTokenBudget(@Nullable String text, int maxTokens) {
+        if (text == null || text.isBlank() || maxTokens <= 0) {
+            return "";
+        }
+        var encoded = encoding.encodeOrdinary(text);
+        if (encoded.size() <= maxTokens) {
+            return text.trim();
+        }
+        var sliced = new com.knuddels.jtokkit.api.IntArrayList(maxTokens);
+        for (int i = 0; i < maxTokens; i++) {
+            sliced.add(encoded.get(i));
+        }
+        return encoding.decode(sliced).trim();
+    }
+
+    public List<HistoryTurnVO> extractCompleteTurns(
+            @Nullable List<ChatMessageVO> structuredHistory,
+            @Nullable String summarizedThroughTurnId,
+            String sanitizedAgentName) {
+        return buildStructuredHistoryTurns(structuredHistory, null, summarizedThroughTurnId, sanitizedAgentName);
+    }
+
     public AssembledTurnContextVO assemble(AssemblyInputVO input) {
         return assembleInternal(input, null);
     }
@@ -336,7 +358,7 @@ public class TianjiTurnContextAssembler {
             }
             if (!syncCompactionAttempted && compactionFallback != null && activeTurns.size() > 1) {
                 syncCompactionAttempted = true;
-                int compactCount = Math.max(1, activeTurns.size() - Math.max(1, minKeepTurns));
+                int compactCount = Math.max(1, activeTurns.size() - 1);
                 List<HistoryTurnVO> toCompact = new ArrayList<>(activeTurns.subList(0, compactCount));
                 RollingSummarySlotVO compacted = compactionFallback.compactSynchronously(summarySlot, toCompact);
                 if (compacted != null && compacted.summaryText() != null && !compacted.summaryText().isBlank()) {

@@ -459,6 +459,13 @@ public class TianshuSiCatalogHttpClient {
         ));
     }
 
+    public Optional<ResolvedSnippetVO> resolvePromptSnippet(long tenantId, String promptKey) {
+        if (promptKey == null || promptKey.isBlank()) {
+            return Optional.empty();
+        }
+        return resolvePromptSnippets(tenantId, List.of(promptKey.trim())).stream().findFirst();
+    }
+
     private List<ResolvedSnippetVO> resolvePromptSnippets(long tenantId, List<String> keys) {
         if (keys == null || keys.isEmpty()) {
             return List.of();
@@ -479,8 +486,11 @@ public class TianshuSiCatalogHttpClient {
             }
             long id = resource.path("id").asLong(0L);
             long versionNo = resource.path("currentVersionNo").asLong(resource.path("lastVersionNo").asLong(1L));
-            String specJson = textOrNull(resource.path("specJson"));
-            if (id > 0L && versionNo > 0L) {
+            String specJson = textOrNull(resource.path("publishedVersion").path("specJson"));
+            if (specJson == null) {
+                specJson = textOrNull(resource.path("specJson"));
+            }
+            if (specJson == null && id > 0L && versionNo > 0L && !"PLATFORM".equals(resource.path("visibilityScope").asText())) {
                 Optional<JsonNode> ver = fetchVersion(tenantId, id, versionNo);
                 if (ver.isPresent() && textOrNull(ver.get().path("specJson")) != null) {
                     specJson = textOrNull(ver.get().path("specJson"));
@@ -488,7 +498,9 @@ public class TianshuSiCatalogHttpClient {
             }
             JsonNode parsed = parseJsonObject(specJson);
             String text = textOrDefault(parsed.path("promptText"), specJson == null ? "" : specJson);
-            out.add(new ResolvedSnippetVO("PROMPT", key, Math.max(1L, versionNo), text));
+            if (!text.isBlank()) {
+                out.add(new ResolvedSnippetVO("PROMPT", key, Math.max(1L, versionNo), text));
+            }
         }
         return List.copyOf(out);
     }

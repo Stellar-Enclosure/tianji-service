@@ -110,6 +110,8 @@ public class TianjiSiAgentFlowExecutionService {
     @Nullable
     private final TianjiTurnContextService turnContextService;
     private final TianjiContextObservabilityMetrics contextMetrics;
+    @Nullable
+    private volatile TianjiConversationCompactionService compactionService;
 
     public TianjiSiAgentFlowExecutionService(
             TianshuSiCatalogHttpClient tianshuClient,
@@ -208,6 +210,12 @@ public class TianjiSiAgentFlowExecutionService {
                 .connectTimeout(Duration.ofSeconds(5))
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
+    }
+
+    public TianjiSiAgentFlowExecutionService withCompactionService(
+            @Nullable TianjiConversationCompactionService compactionService) {
+        this.compactionService = compactionService;
+        return this;
     }
 
     public List<SiAgentSummaryVO> listPublishedAgents(long tenantId) {
@@ -653,6 +661,14 @@ public class TianjiSiAgentFlowExecutionService {
             String sanitizedAgentName = sanitizeAdkName(resolved.agent().resourceKey());
             final String staticZ0Instruction = systemInstruction;
             final List<ToolCallback> toolsForAssembly = List.copyOf(tools);
+            TianjiConversationCompactionService activeCompactor = this.compactionService;
+            TianjiTurnContextAssembler.SyncCompactionFallback syncFallback = activeCompactor == null
+                    ? null
+                    : activeCompactor.buildSyncFallback(
+                            actor,
+                            command.chatId(),
+                            resolved.agent().resourceKey(),
+                            contextPolicy);
             AssembledTurnContextVO assembled;
             try {
                 assembled = contextMetrics.inSpan(
@@ -661,7 +677,7 @@ public class TianjiSiAgentFlowExecutionService {
                                 "agent.key", resolved.agent().resourceKey(),
                                 "model.alias", modelName,
                                 "tenant.id", Long.toString(actor.tenantId())),
-                        () -> contextAssembler.assemble(new AssemblyInputVO(
+                        () -> contextAssembler.assembleWithSyncCompactionFallback(new AssemblyInputVO(
                                 turnId,
                                 resolved.agent().resourceKey(),
                                 resolved.agent().version(),
@@ -675,14 +691,14 @@ public class TianjiSiAgentFlowExecutionService {
                                 resolved.resolvedPrompts(),
                                 resolved.visibleSkillBundles(),
                                 toolsForAssembly,
-                                null,
+                                command.rollingSummary(),
                                 List.of(),
                                 prefetchedEvidences,
                                 command.structuredHistory(),
                                 command.history(),
                                 command.prompt(),
                                 command.activeSkillKey(),
-                                turnAttachments)));
+                                turnAttachments), syncFallback));
             } catch (BudgetExceededAssemblyException budgetEx) {
                 if (turnContextService != null) {
                     turnContextService.recordBudgetExceededTurn(
@@ -1589,11 +1605,35 @@ public class TianjiSiAgentFlowExecutionService {
             String orchestrationMode,
             String searchMode,
             @Nullable List<ChatMessageVO> structuredHistory,
-            @Nullable String turnId) {
+            @Nullable String turnId,
+            @Nullable TianjiTurnContextAssembler.RollingSummarySlotVO rollingSummary) {
 
         public InteractiveSiAgentCommand {
             attachments = attachments == null ? List.of() : List.copyOf(attachments);
             structuredHistory = structuredHistory == null ? null : List.copyOf(structuredHistory);
+        }
+
+        public InteractiveSiAgentCommand(
+                String agentKey,
+                @Nullable Long version,
+                String prompt,
+                List<ChatHistoryMessageVO> history,
+                @Nullable List<String> kbIds,
+                @Nullable Boolean enableRag,
+                @Nullable Integer topK,
+                @Nullable String businessKey,
+                @Nullable String correlationId,
+                @Nullable Map<String, Object> input,
+                @Nullable String chatId,
+                @Nullable String activeSkillKey,
+                List<LoadedAttachmentVO> attachments,
+                String orchestrationMode,
+                String searchMode,
+                @Nullable List<ChatMessageVO> structuredHistory,
+                @Nullable String turnId) {
+            this(agentKey, version, prompt, history, kbIds, enableRag, topK, businessKey, correlationId,
+                    input, chatId, activeSkillKey, attachments, orchestrationMode, searchMode,
+                    structuredHistory, turnId, null);
         }
 
         public InteractiveSiAgentCommand(

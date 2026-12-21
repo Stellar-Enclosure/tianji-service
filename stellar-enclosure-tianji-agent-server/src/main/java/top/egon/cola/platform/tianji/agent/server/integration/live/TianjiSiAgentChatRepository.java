@@ -211,6 +211,87 @@ public class TianjiSiAgentChatRepository {
                 .orElseGet(() -> toDetail(trimmedId, nextState, 1L, now, now));
     }
 
+    public boolean compareAndUpdateRollingSummary(
+            TrustedAgentActor actor,
+            String chatId,
+            long expectedRevision,
+            RollingSummaryStateVO nextSummary,
+            Instant now) {
+        Objects.requireNonNull(actor, "actor");
+        Objects.requireNonNull(chatId, "chatId");
+        Objects.requireNonNull(nextSummary, "nextSummary");
+        String trimmedId = chatId.trim();
+        Optional<ChatSessionDetailVO> currentOpt = findById(actor, trimmedId);
+        if (currentOpt.isEmpty() || currentOpt.get().revision() != expectedRevision) {
+            return false;
+        }
+        ChatSessionDetailVO current = currentOpt.get();
+        if (current.rollingSummary() != null
+                && current.rollingSummary().summaryRevision() >= nextSummary.summaryRevision()) {
+            return false;
+        }
+        ChatStateRecordVO mergedState = new ChatStateRecordVO(
+                current.title(),
+                current.agentKey(),
+                current.kbIds(),
+                current.messages(),
+                nextSummary);
+        String json = serializeState(mergedState);
+        if (jdbc == null) {
+            String key = memoryKey(actor, trimmedId);
+            var casApplied = new java.util.concurrent.atomic.AtomicBoolean(false);
+            memoryStore.computeIfPresent(key, (k, existing) -> {
+                if (existing.revision != expectedRevision) {
+                    return existing;
+                }
+                casApplied.set(true);
+                return new StoredMemoryRowVO(actor, trimmedId, json, existing.revision + 1L, existing.createdAt, now);
+            });
+            return casApplied.get();
+        }
+        assertWriteAllowed(actor, trimmedId);
+        int affected = jdbc.update("""
+                        UPDATE tianji_agent.agent_session
+                        SET session_state = CAST(? AS jsonb),
+                            revision = revision + 1,
+                            updated_at = ?
+                        WHERE tenant_id = ? AND subject_type = ? AND subject_issuer = ? AND subject_id = ?
+                          AND app_name = ? AND session_id = ? AND revision = ?
+                        """,
+                json,
+                Timestamp.from(now),
+                actor.tenantId(),
+                actor.subjectType().name(),
+                actor.issuerFingerprint(),
+                actor.subjectId(),
+                APP_NAME,
+                trimmedId,
+                expectedRevision);
+        return affected == 1;
+    }
+
+    public Optional<RollingSummaryStateVO> mergeRollingSummaryWithRetry(
+            TrustedAgentActor actor,
+            String chatId,
+            RollingSummaryStateVO candidate,
+            Instant now) {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            Optional<ChatSessionDetailVO> latestOpt = findById(actor, chatId);
+            if (latestOpt.isEmpty()) {
+                return Optional.empty();
+            }
+            ChatSessionDetailVO latest = latestOpt.get();
+            long latestSumRev = latest.rollingSummary() == null ? 0L : latest.rollingSummary().summaryRevision();
+            if (latestSumRev >= candidate.summaryRevision()) {
+                return Optional.ofNullable(latest.rollingSummary());
+            }
+            if (compareAndUpdateRollingSummary(actor, chatId, latest.revision(), candidate, now)) {
+                return Optional.of(candidate);
+            }
+        }
+        return Optional.empty();
+    }
+
     public boolean delete(TrustedAgentActor actor, String chatId) {
         Objects.requireNonNull(actor, "actor");
         if (chatId == null || chatId.isBlank()) {
@@ -298,7 +379,7 @@ public class TianjiSiAgentChatRepository {
                             msg.installProposals(), arts, msg.usage(), msg.status(), msg.createdAt(), msg.ragExecution());
                 })
                 .toList();
-        return new ChatStateRecordVO(state.title(), state.agentKey(), state.kbIds(), compacted);
+        return new ChatStateRecordVO(state.title(), state.agentKey(), state.kbIds(), compacted, state.rollingSummary());
     }
 
     private ChatStateRecordVO deserializeState(String rawJson) {
@@ -327,7 +408,8 @@ public class TianjiSiAgentChatRepository {
                 state.messages(),
                 revision,
                 createdAt,
-                updatedAt);
+                updatedAt,
+                state.rollingSummary());
     }
 
     private static ChatSessionSummaryVO toSummary(
@@ -433,17 +515,36 @@ public class TianjiSiAgentChatRepository {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
+    public record RollingSummaryStateVO(
+            String summary,
+            long summaryRevision,
+            @Nullable String summarizedThroughTurnId,
+            @Nullable String summaryModel,
+            @Nullable String summaryPromptRef,
+            @Nullable Instant updatedAt) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public record ChatStateRecordVO(
             String title,
             String agentKey,
             List<String> kbIds,
-            List<ChatMessageVO> messages) {
+            List<ChatMessageVO> messages,
+            @Nullable RollingSummaryStateVO rollingSummary) {
 
         public ChatStateRecordVO {
             title = (title == null || title.isBlank()) ? "新对话" : title.trim();
             agentKey = (agentKey == null || agentKey.isBlank()) ? "portal-general-assistant" : agentKey.trim();
             kbIds = kbIds == null ? List.of() : List.copyOf(kbIds);
             messages = messages == null ? List.of() : List.copyOf(messages);
+        }
+
+        public ChatStateRecordVO(
+                String title,
+                String agentKey,
+                List<String> kbIds,
+                List<ChatMessageVO> messages) {
+            this(title, agentKey, kbIds, messages, null);
         }
     }
 
@@ -467,6 +568,19 @@ public class TianjiSiAgentChatRepository {
             List<ChatMessageVO> messages,
             long revision,
             Instant createdAt,
-            Instant updatedAt) {
+            Instant updatedAt,
+            @Nullable RollingSummaryStateVO rollingSummary) {
+
+        public ChatSessionDetailVO(
+                String chatId,
+                String title,
+                String agentKey,
+                List<String> kbIds,
+                List<ChatMessageVO> messages,
+                long revision,
+                Instant createdAt,
+                Instant updatedAt) {
+            this(chatId, title, agentKey, kbIds, messages, revision, createdAt, updatedAt, null);
+        }
     }
 }

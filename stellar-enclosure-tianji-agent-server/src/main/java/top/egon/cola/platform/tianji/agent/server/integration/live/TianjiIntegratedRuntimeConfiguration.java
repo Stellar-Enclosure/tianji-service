@@ -197,6 +197,33 @@ public class TianjiIntegratedRuntimeConfiguration {
                 properties.isContextRetentionCleanupEnabled());
     }
 
+    @Bean("tianjiSiAgentChatRepository")
+    TianjiSiAgentChatRepository tianjiSiAgentChatRepository(
+            @Qualifier("dataSource") ObjectProvider<DataSource> primaryDataSource,
+            ObjectProvider<DataSource> fallbackDataSources,
+            ObjectProvider<ObjectMapper> objectMappers) {
+        DataSource dataSource = primaryDataSource.getIfAvailable(fallbackDataSources::getIfUnique);
+        JdbcTemplate jdbcTemplate = dataSource != null ? new JdbcTemplate(dataSource) : null;
+        return new TianjiSiAgentChatRepository(jdbcTemplate, objectMappers.getIfAvailable(ObjectMapper::new));
+    }
+
+    @Bean("tianjiConversationCompactionService")
+    TianjiConversationCompactionService tianjiConversationCompactionService(
+            @Qualifier("tianjiSiCatalogHttpClient") TianshuSiCatalogHttpClient tianshuClient,
+            @Qualifier("yuhengSpringAiChatModel") YuhengSpringAiChatModel yuhengSpringAiChatModel,
+            @Qualifier("tianjiTurnContextAssembler") TianjiTurnContextAssembler contextAssembler,
+            @Qualifier("tianjiSiAgentChatRepository") TianjiSiAgentChatRepository chatRepository,
+            TianjiIntegratedRuntimeProperties properties,
+            @Qualifier("tianjiContextObservabilityMetrics") TianjiContextObservabilityMetrics contextMetrics) {
+        return new TianjiConversationCompactionService(
+                tianshuClient,
+                yuhengSpringAiChatModel,
+                contextAssembler,
+                chatRepository,
+                properties,
+                contextMetrics);
+    }
+
     @Bean("tianjiSiAgentFlowExecutionService")
     TianjiSiAgentFlowExecutionService tianjiSiAgentFlowExecutionService(
             @Qualifier("tianjiSiCatalogHttpClient") TianshuSiCatalogHttpClient tianshuClient,
@@ -214,7 +241,8 @@ public class TianjiIntegratedRuntimeConfiguration {
             ObjectProvider<TianjiObservationService> observations,
             @Qualifier("tianjiTurnContextAssembler") TianjiTurnContextAssembler contextAssembler,
             @Qualifier("tianjiTurnContextService") TianjiTurnContextService turnContextService,
-            @Qualifier("tianjiContextObservabilityMetrics") TianjiContextObservabilityMetrics contextMetrics) {
+            @Qualifier("tianjiContextObservabilityMetrics") TianjiContextObservabilityMetrics contextMetrics,
+            @Qualifier("tianjiConversationCompactionService") TianjiConversationCompactionService compactionService) {
         ChatModel chatModel = yuhengSpringAiChatModel;
         return new TianjiSiAgentFlowExecutionService(
                 tianshuClient,
@@ -233,17 +261,7 @@ public class TianjiIntegratedRuntimeConfiguration {
                 contextAssembler,
                 turnContextService,
                 contextMetrics
-        );
-    }
-
-    @Bean("tianjiSiAgentChatRepository")
-    TianjiSiAgentChatRepository tianjiSiAgentChatRepository(
-            @Qualifier("dataSource") ObjectProvider<DataSource> primaryDataSource,
-            ObjectProvider<DataSource> fallbackDataSources,
-            ObjectProvider<ObjectMapper> objectMappers) {
-        DataSource dataSource = primaryDataSource.getIfAvailable(fallbackDataSources::getIfUnique);
-        JdbcTemplate jdbcTemplate = dataSource != null ? new JdbcTemplate(dataSource) : null;
-        return new TianjiSiAgentChatRepository(jdbcTemplate, objectMappers.getIfAvailable(ObjectMapper::new));
+        ).withCompactionService(compactionService);
     }
 
     @Bean("tianjiSiAgentChatService")
@@ -252,13 +270,14 @@ public class TianjiIntegratedRuntimeConfiguration {
             @Qualifier("tianjiSiAgentFlowExecutionService") TianjiSiAgentFlowExecutionService executionService,
             @Qualifier("tianjiAgentObjectStorageService") TianjiAgentObjectStorageService storageService,
             TianjiIntegratedRuntimeProperties properties,
-            ObjectProvider<ObjectMapper> objectMappers) {
+            ObjectProvider<ObjectMapper> objectMappers,
+            @Qualifier("tianjiConversationCompactionService") TianjiConversationCompactionService compactionService) {
         return new TianjiSiAgentChatService(
                 chatRepository,
                 executionService,
                 storageService,
                 properties,
                 objectMappers.getIfAvailable(ObjectMapper::new)
-        );
+        ).withCompactionService(compactionService);
     }
 }
