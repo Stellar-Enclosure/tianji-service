@@ -17,6 +17,7 @@ import org.springframework.web.client.RestClient;
 import top.egon.cola.component.agentflow.runtime.AgentFlowFactory;
 import top.egon.cola.component.agentflow.runtime.SpringAiModelAdapterFactory;
 import top.egon.cola.component.llmclient.adapter.YuhengSpringAiChatModel;
+import top.egon.cola.component.llmclient.adapter.YuhengSpringAiEmbeddingModel;
 import top.egon.cola.component.llmclient.auth.YuhengServiceTokenInterceptor;
 import top.egon.cola.platform.tianji.agent.infrastructure.persistence.AgentLedgerService;
 import top.egon.cola.platform.tianquan.auth.starter.TianquanClientCredentialsClient;
@@ -224,6 +225,34 @@ public class TianjiIntegratedRuntimeConfiguration {
                 contextMetrics);
     }
 
+    @Bean("tianjiLiveMemoryRepository")
+    TianjiLiveMemoryRepository tianjiLiveMemoryRepository(
+            @Qualifier("dataSource") ObjectProvider<DataSource> primaryDataSource,
+            ObjectProvider<DataSource> fallbackDataSources,
+            ObjectProvider<ObjectMapper> objectMappers) {
+        DataSource dataSource = primaryDataSource.getIfAvailable(fallbackDataSources::getIfUnique);
+        return new TianjiLiveMemoryRepository(dataSource, objectMappers.getIfAvailable(ObjectMapper::new));
+    }
+
+    @Bean("tianjiLiveMemoryService")
+    TianjiLiveMemoryService tianjiLiveMemoryService(
+            @Qualifier("tianjiLiveMemoryRepository") TianjiLiveMemoryRepository memoryRepository,
+            @Qualifier("tianjiSiCatalogHttpClient") TianshuSiCatalogHttpClient tianshuClient,
+            @Qualifier("yuhengSpringAiChatModel") YuhengSpringAiChatModel yuhengSpringAiChatModel,
+            ObjectProvider<YuhengSpringAiEmbeddingModel> embeddingModels,
+            TianjiIntegratedRuntimeProperties properties,
+            @Qualifier("tianjiContextObservabilityMetrics") TianjiContextObservabilityMetrics contextMetrics,
+            ObjectProvider<ObjectMapper> objectMappers) {
+        return new TianjiLiveMemoryService(
+                memoryRepository,
+                tianshuClient,
+                yuhengSpringAiChatModel,
+                embeddingModels.getIfAvailable(),
+                properties,
+                contextMetrics,
+                objectMappers.getIfAvailable(ObjectMapper::new));
+    }
+
     @Bean("tianjiSiAgentFlowExecutionService")
     TianjiSiAgentFlowExecutionService tianjiSiAgentFlowExecutionService(
             @Qualifier("tianjiSiCatalogHttpClient") TianshuSiCatalogHttpClient tianshuClient,
@@ -242,7 +271,8 @@ public class TianjiIntegratedRuntimeConfiguration {
             @Qualifier("tianjiTurnContextAssembler") TianjiTurnContextAssembler contextAssembler,
             @Qualifier("tianjiTurnContextService") TianjiTurnContextService turnContextService,
             @Qualifier("tianjiContextObservabilityMetrics") TianjiContextObservabilityMetrics contextMetrics,
-            @Qualifier("tianjiConversationCompactionService") TianjiConversationCompactionService compactionService) {
+            @Qualifier("tianjiConversationCompactionService") TianjiConversationCompactionService compactionService,
+            @Qualifier("tianjiLiveMemoryService") TianjiLiveMemoryService liveMemoryService) {
         ChatModel chatModel = yuhengSpringAiChatModel;
         return new TianjiSiAgentFlowExecutionService(
                 tianshuClient,
@@ -261,7 +291,8 @@ public class TianjiIntegratedRuntimeConfiguration {
                 contextAssembler,
                 turnContextService,
                 contextMetrics
-        ).withCompactionService(compactionService);
+        ).withCompactionService(compactionService)
+         .withLiveMemoryService(liveMemoryService);
     }
 
     @Bean("tianjiSiAgentChatService")

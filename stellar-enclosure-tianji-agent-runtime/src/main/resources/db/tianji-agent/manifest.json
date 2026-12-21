@@ -20,6 +20,11 @@
       "version": 20,
       "file": "V20__add_turn_context_manifest.sql",
       "sha256": "032cf251fbc0c88822677d991eefe44b9dc7fddb8e438e0e9dd8772ef02ac8b3"
+    },
+    {
+      "version": 21,
+      "file": "V21__add_memory_observability_and_profile_toggle.sql",
+      "sha256": "494e45192894281fd327ec256f2f5b88709218804f03b19b4136f5567009ee40"
     }
   ]
 }

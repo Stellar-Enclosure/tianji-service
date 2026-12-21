@@ -156,20 +156,33 @@ public class TianjiTurnContextService implements InitializingBean, DisposableBea
         compactionMap.put("syncCompactionTriggered", assembled.syncCompactionTriggered());
         compactionMap.put("asyncCompactionScheduled", false);
 
-        List<Map<String, Object>> recalledList = assembled.injectedMemories().stream()
-                .map((MemoryCandidateSlotVO m) -> {
-                    Map<String, Object> item = new LinkedHashMap<>();
-                    item.put("scope", m.scopeId());
-                    item.put("memoryId", m.memoryId());
-                    item.put("revision", m.revision());
-                    item.put("kind", m.kind());
-                    item.put("score", m.score());
-                    item.put("tokens", m.tokens());
-                    item.put("injected", true);
-                    item.put("overriddenByAgent", m.overriddenByAgent());
-                    return item;
-                })
-                .toList();
+        List<Map<String, Object>> recalledList = new java.util.ArrayList<>();
+        for (MemoryCandidateSlotVO m : assembled.injectedMemories()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("scope", m.scopeId());
+            item.put("memoryId", m.memoryId());
+            item.put("revision", m.revision());
+            item.put("kind", m.kind());
+            item.put("score", m.score());
+            item.put("tokens", m.tokens());
+            item.put("injected", true);
+            item.put("overriddenByAgent", m.overriddenByAgent());
+            recalledList.add(item);
+        }
+        if (assembled.overriddenMemories() != null) {
+            for (MemoryCandidateSlotVO m : assembled.overriddenMemories()) {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("scope", m.scopeId());
+                item.put("memoryId", m.memoryId());
+                item.put("revision", m.revision());
+                item.put("kind", m.kind());
+                item.put("score", m.score());
+                item.put("tokens", m.tokens());
+                item.put("injected", false);
+                item.put("overriddenByAgent", true);
+                recalledList.add(item);
+            }
+        }
         Map<String, Object> memoryMap = new LinkedHashMap<>();
         memoryMap.put("recalled", recalledList);
         memoryMap.put("autoWritten", autoWrittenMemories == null ? List.of() : autoWrittenMemories);

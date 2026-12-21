@@ -50,6 +50,7 @@ import java.util.UUID;
 public class TianjiTurnContextAssembler {
 
     private static final int DEFAULT_Z2_MEMORY_CAP_TOKENS = 1_000;
+    private static final int DEFAULT_Z2_PROFILE_CAP_TOKENS = 500;
     private static final int MESSAGE_FRAMING_TOKENS = 6;
     private static final int TOOL_FRAMING_TOKENS = 12;
     private static final int BINARY_ATTACHMENT_ESTIMATE_TOKENS = 258;
@@ -249,15 +250,29 @@ public class TianjiTurnContextAssembler {
                     outputReserve);
         }
 
-        // --- Z2: Long-Term Memory Items (sorted high-score first; pre-cap to Z2 max 1000 tokens) ---
+        // --- Z2: Long-Term Memory Items (sorted high-score first; pre-cap to Z2 max 1000 tokens; overridden items excluded) ---
         int z2CapTokens = DEFAULT_Z2_MEMORY_CAP_TOKENS;
         List<MemoryCandidateSlotVO> activeMemories = new ArrayList<>();
+        List<MemoryCandidateSlotVO> overriddenMemories = new ArrayList<>();
         if (input.recalledMemories() != null && !input.recalledMemories().isEmpty()) {
             List<MemoryCandidateSlotVO> sortedMems = new ArrayList<>(input.recalledMemories());
             sortedMems.sort(Comparator.comparingDouble(MemoryCandidateSlotVO::score).reversed());
             int runningZ2 = 0;
             for (MemoryCandidateSlotVO mem : sortedMems) {
                 int itemTokens = countTokens(formatSingleMemoryLine(mem)) + 4;
+                if (mem.overriddenByAgent()) {
+                    overriddenMemories.add(mem.withTokens(itemTokens));
+                    sources.add(new ContextSourceItemVO(
+                            "MEMORY",
+                            mem.scopeId() + ":" + mem.memoryId(),
+                            Long.toString(mem.revision()),
+                            sha256Hex(mem.text()),
+                            itemTokens,
+                            false,
+                            "OVERRIDDEN_BY_AGENT",
+                            mem.score()));
+                    continue;
+                }
                 if (runningZ2 + itemTokens <= z2CapTokens) {
                     activeMemories.add(mem.withTokens(itemTokens));
                     runningZ2 += itemTokens;
@@ -405,6 +420,32 @@ public class TianjiTurnContextAssembler {
                     outputReserve);
         }
 
+        // Enforce user:profile <= 50% of Z2 (500 tokens) after progressive Z3 -> Z2 -> Z4 budget trimming
+        while (sumProfileMemoryTokens(activeMemories) > DEFAULT_Z2_PROFILE_CAP_TOKENS) {
+            int lastProfileIdx = -1;
+            for (int i = activeMemories.size() - 1; i >= 0; i--) {
+                if ("user:profile".equals(activeMemories.get(i).scopeId())) {
+                    lastProfileIdx = i;
+                    break;
+                }
+            }
+            if (lastProfileIdx < 0) {
+                break;
+            }
+            MemoryCandidateSlotVO droppedProfile = activeMemories.remove(lastProfileIdx);
+            sources.add(new ContextSourceItemVO(
+                    "MEMORY",
+                    droppedProfile.scopeId() + ":" + droppedProfile.memoryId(),
+                    Long.toString(droppedProfile.revision()),
+                    sha256Hex(droppedProfile.text()),
+                    droppedProfile.tokens(),
+                    false,
+                    "Z2_PROFILE_CAP_EXCEEDED",
+                    droppedProfile.score()));
+            trims.add(new ContextTrimStepVO("Z2", "MEMORY", droppedProfile.memoryId(),
+                    "Z2_PROFILE_CAP_EXCEEDED", droppedProfile.tokens()));
+        }
+
         // Record surviving Z2, Z3, Z4 sources
         for (MemoryCandidateSlotVO mem : activeMemories) {
             sources.add(new ContextSourceItemVO(
@@ -497,6 +538,7 @@ public class TianjiTurnContextAssembler {
                 List.copyOf(sources),
                 List.copyOf(trims),
                 List.copyOf(activeMemories),
+                List.copyOf(overriddenMemories),
                 summarySlot,
                 syncCompactionAttempted);
     }
@@ -878,6 +920,16 @@ public class TianjiTurnContextAssembler {
         return Map.copyOf(zones);
     }
 
+    private static int sumProfileMemoryTokens(List<MemoryCandidateSlotVO> memories) {
+        int sum = 0;
+        for (MemoryCandidateSlotVO m : memories) {
+            if ("user:profile".equals(m.scopeId())) {
+                sum += m.tokens();
+            }
+        }
+        return sum;
+    }
+
     private static String sha256Hex(@Nullable String text) {
         try {
             byte[] bytes = (text == null ? "" : text).getBytes(StandardCharsets.UTF_8);
@@ -1014,8 +1066,52 @@ public class TianjiTurnContextAssembler {
             List<ContextSourceItemVO> sources,
             List<ContextTrimStepVO> trims,
             List<MemoryCandidateSlotVO> injectedMemories,
+            List<MemoryCandidateSlotVO> overriddenMemories,
             @Nullable RollingSummarySlotVO activeSummary,
             boolean syncCompactionTriggered) {
+
+        public AssembledTurnContextVO(
+                String finalSystemInstruction,
+                String staticPrefixText,
+                String rollingSummaryBlock,
+                String userMemoryBlock,
+                String retrievedEvidenceBlock,
+                String currentUserEnvelopeText,
+                List<Event> adkHistoryEvents,
+                List<RenderedMessageVO> renderedMessages,
+                List<String> sortedToolNames,
+                int windowTokens,
+                int outputReserve,
+                int effectiveMaxOutputTokens,
+                int estimatedInputTokens,
+                Map<String, ZoneMetricsVO> zones,
+                List<ContextSourceItemVO> sources,
+                List<ContextTrimStepVO> trims,
+                List<MemoryCandidateSlotVO> injectedMemories,
+                @Nullable RollingSummarySlotVO activeSummary,
+                boolean syncCompactionTriggered) {
+            this(
+                    finalSystemInstruction,
+                    staticPrefixText,
+                    rollingSummaryBlock,
+                    userMemoryBlock,
+                    retrievedEvidenceBlock,
+                    currentUserEnvelopeText,
+                    adkHistoryEvents,
+                    renderedMessages,
+                    sortedToolNames,
+                    windowTokens,
+                    outputReserve,
+                    effectiveMaxOutputTokens,
+                    estimatedInputTokens,
+                    zones,
+                    sources,
+                    trims,
+                    injectedMemories,
+                    List.of(),
+                    activeSummary,
+                    syncCompactionTriggered);
+        }
     }
 
     public static final class BudgetExceededAssemblyException extends AgentLedgerException {

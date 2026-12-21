@@ -30,11 +30,13 @@ import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiAgentOb
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiAgentObjectStorageService.LoadedAttachmentVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiAgentToolTraceVO.TianjiAgentStreamObserver;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiExtensionOnboardingService.InstallProposalVO;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiLiveMemoryService.AutoWrittenMemoryVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiSiAgentChatRepository.ChatMessageVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiTurnContextAssembler.AssembledTurnContextVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiTurnContextAssembler.AssemblyInputVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiTurnContextAssembler.BudgetExceededAssemblyException;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiTurnContextAssembler.EvidenceSlotVO;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiTurnContextAssembler.MemoryCandidateSlotVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianshuSiCatalogHttpClient.ResolvedSiAgentVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianshuSiCatalogHttpClient.ResolvedSiMcpServerVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianshuSiCatalogHttpClient.ResolvedSkillBundleVO;
@@ -112,6 +114,8 @@ public class TianjiSiAgentFlowExecutionService {
     private final TianjiContextObservabilityMetrics contextMetrics;
     @Nullable
     private volatile TianjiConversationCompactionService compactionService;
+    @Nullable
+    private volatile TianjiLiveMemoryService liveMemoryService;
 
     public TianjiSiAgentFlowExecutionService(
             TianshuSiCatalogHttpClient tianshuClient,
@@ -215,6 +219,12 @@ public class TianjiSiAgentFlowExecutionService {
     public TianjiSiAgentFlowExecutionService withCompactionService(
             @Nullable TianjiConversationCompactionService compactionService) {
         this.compactionService = compactionService;
+        return this;
+    }
+
+    public TianjiSiAgentFlowExecutionService withLiveMemoryService(
+            @Nullable TianjiLiveMemoryService liveMemoryService) {
+        this.liveMemoryService = liveMemoryService;
         return this;
     }
 
@@ -581,6 +591,17 @@ public class TianjiSiAgentFlowExecutionService {
                     tools.addAll(inspectTools.callbacks());
                 }
             }
+            java.util.concurrent.atomic.AtomicBoolean forgetToolInvoked = new java.util.concurrent.atomic.AtomicBoolean(false);
+            TianjiLiveMemoryService activeMemoryService = this.liveMemoryService;
+            TianjiMemoryPolicyVO memoryPolicy = resolved.memoryPolicy();
+            if (delegationContext.depth() == 0
+                    && activeMemoryService != null
+                    && memoryPolicy != null
+                    && memoryPolicy.enabled()
+                    && actor.subjectType() == TrustedAgentActor.SubjectType.USER) {
+                tools.add(activeMemoryService.buildForgetToolCallback(
+                        actor, resolved.agent().resourceKey(), effectiveChatId, runId, forgetToolInvoked));
+            }
 
             String systemInstruction = buildExecutionInstruction(
                     resolved,
@@ -658,6 +679,26 @@ public class TianjiSiAgentFlowExecutionService {
                         + "call `read_tool_result` with `ref`, `offsetChars`, and `limitChars` only if you need additional slices.";
             }
 
+            if (!tools.isEmpty() && tools.stream().anyMatch(t ->
+                    TianjiLiveMemoryService.MEMORY_FORGET_TOOL_NAME.equals(t.getToolDefinition().name()))) {
+                systemInstruction += "\n\nWhen the user explicitly asks to forget or delete a previously remembered "
+                        + "preference or fact, call `memory_forget` with a focused keyword.";
+            }
+
+            List<MemoryCandidateSlotVO> recalledMemories = (delegationContext.depth() == 0
+                    && activeMemoryService != null
+                    && memoryPolicy != null
+                    && memoryPolicy.enabled()
+                    && actor.subjectType() == TrustedAgentActor.SubjectType.USER)
+                    ? activeMemoryService.recallForTurn(
+                            actor,
+                            resolved.agent().resourceKey(),
+                            effectiveChatId,
+                            runId,
+                            command.prompt(),
+                            memoryPolicy)
+                    : List.of();
+
             String sanitizedAgentName = sanitizeAdkName(resolved.agent().resourceKey());
             final String staticZ0Instruction = systemInstruction;
             final List<ToolCallback> toolsForAssembly = List.copyOf(tools);
@@ -692,7 +733,7 @@ public class TianjiSiAgentFlowExecutionService {
                                 resolved.visibleSkillBundles(),
                                 toolsForAssembly,
                                 command.rollingSummary(),
-                                List.of(),
+                                recalledMemories,
                                 prefetchedEvidences,
                                 command.structuredHistory(),
                                 command.history(),
@@ -932,6 +973,24 @@ public class TianjiSiAgentFlowExecutionService {
                         "NONE"
                 ));
             }
+            List<AutoWrittenMemoryVO> autoWrittenMemories = (delegationContext.depth() == 0
+                    && outcome == AgentRunStatusEnum.COMPLETED
+                    && activeMemoryService != null
+                    && memoryPolicy != null
+                    && memoryPolicy.enabled()
+                    && actor.subjectType() == TrustedAgentActor.SubjectType.USER)
+                    ? activeMemoryService.extractAndStoreFromUserTurn(
+                            actor,
+                            resolved.agent().resourceKey(),
+                            effectiveChatId,
+                            runId,
+                            turnId,
+                            command.prompt(),
+                            modelName,
+                            memoryPolicy,
+                            forgetToolInvoked.get())
+                    : List.of();
+
             if (turnContextService != null) {
                 turnContextService.recordCompletedTurn(
                         actor,
@@ -948,7 +1007,7 @@ public class TianjiSiAgentFlowExecutionService {
                         runChatModel.cachedTokens(),
                         tokens.outputTokens > 0L ? tokens.outputTokens : null,
                         answer,
-                        List.of());
+                        autoWrittenMemories.stream().map(AutoWrittenMemoryVO::toManifestMap).toList());
             }
 
             return new SiAgentInteractiveExecutionResultVO(
@@ -970,7 +1029,9 @@ public class TianjiSiAgentFlowExecutionService {
                     List.copyOf(generatedArtifacts),
                     List.copyOf(installProposals),
                     new TokenUsageVO(tokens.inputTokens, tokens.outputTokens, tokens.totalTokens),
-                    durationMs, ragExecution);
+                    durationMs,
+                    ragExecution,
+                    autoWrittenMemories);
         } catch (RuntimeException failure) {
             log.warn("SI Agent Flow execution failed runId={} parentRunId={} depth={} agentKey={} model={} errorType={}",
                     runId, delegationContext.parentRunId(), delegationContext.depth(),
@@ -1732,11 +1793,39 @@ public class TianjiSiAgentFlowExecutionService {
             List<InstallProposalVO> installProposals,
             TokenUsageVO usage,
             long durationMs,
-            TianjiRagExecutionVO ragExecution) {
+            TianjiRagExecutionVO ragExecution,
+            List<AutoWrittenMemoryVO> autoWrittenMemories) {
 
         public SiAgentInteractiveExecutionResultVO {
             artifacts = artifacts == null ? List.of() : List.copyOf(artifacts);
             installProposals = installProposals == null ? List.of() : List.copyOf(installProposals);
+            autoWrittenMemories = autoWrittenMemories == null ? List.of() : List.copyOf(autoWrittenMemories);
+        }
+
+        public SiAgentInteractiveExecutionResultVO(
+                String runId,
+                @Nullable String parentRunId,
+                int delegationDepth,
+                String status,
+                String agentKey,
+                String agentDisplayName,
+                long agentVersion,
+                String contentSha256,
+                String modelName,
+                String engine,
+                String answer,
+                List<ToolCallTraceVO> legacyToolCalls,
+                List<TianjiAgentToolTraceVO> richToolCalls,
+                List<YaoguangHitVO> citations,
+                @Nullable String searchEntryPointHtml,
+                List<ArtifactViewVO> artifacts,
+                List<InstallProposalVO> installProposals,
+                TokenUsageVO usage,
+                long durationMs,
+                TianjiRagExecutionVO ragExecution) {
+            this(runId, parentRunId, delegationDepth, status, agentKey, agentDisplayName, agentVersion, contentSha256,
+                    modelName, engine, answer, legacyToolCalls, richToolCalls, citations, searchEntryPointHtml,
+                    artifacts, installProposals, usage, durationMs, ragExecution, List.of());
         }
 
         public SiAgentInteractiveExecutionResultVO(String runId, String parentRunId, int delegationDepth,

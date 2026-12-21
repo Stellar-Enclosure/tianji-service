@@ -135,6 +135,64 @@ public class TianjiContextObservabilityMetrics {
         }
     }
 
+    public void recordMemoryRecall(
+            long tenantId,
+            String agentKey,
+            String scopeKind,
+            int hits,
+            Duration elapsed) {
+        if (meterRegistry == null) {
+            return;
+        }
+        DistributionSummary.builder("tianji_memory_recall_hits")
+                .description("Recalled long-term memory hits per turn and scope kind")
+                .tag("tenant", Long.toString(tenantId))
+                .tag("agent_key", safeTag(agentKey))
+                .tag("scope_kind", safeTag(scopeKind))
+                .register(meterRegistry)
+                .record(Math.max(0, hits));
+        if (elapsed != null && !elapsed.isNegative()) {
+            meterRegistry.timer("tianji_memory_recall_latency_seconds",
+                            "tenant", Long.toString(tenantId),
+                            "agent_key", safeTag(agentKey),
+                            "scope_kind", safeTag(scopeKind))
+                    .record(elapsed.toMillis(), TimeUnit.MILLISECONDS);
+        }
+    }
+
+    public void recordMemoryWrite(
+            long tenantId,
+            String agentKey,
+            String scopeKind,
+            String action,
+            String reasonCode) {
+        if (meterRegistry == null) {
+            return;
+        }
+        Counter.builder("tianji_memory_write_total")
+                .description("Total long-term memory mutations by scope kind, action, and reason")
+                .tag("tenant", Long.toString(tenantId))
+                .tag("agent_key", safeTag(agentKey))
+                .tag("scope_kind", safeTag(scopeKind))
+                .tag("action", safeTag(action))
+                .tag("reason_code", safeTag(reasonCode))
+                .register(meterRegistry)
+                .increment();
+    }
+
+    public void recordMemoryGateReject(long tenantId, String agentKey, String gate) {
+        if (meterRegistry == null) {
+            return;
+        }
+        Counter.builder("tianji_memory_gate_reject_total")
+                .description("Total candidate memories dropped by safety and quota gates")
+                .tag("tenant", Long.toString(tenantId))
+                .tag("agent_key", safeTag(agentKey))
+                .tag("gate", safeTag(gate))
+                .register(meterRegistry)
+                .increment();
+    }
+
     private static String safeTag(@Nullable String raw) {
         return (raw == null || raw.isBlank()) ? "unknown" : raw.trim();
     }

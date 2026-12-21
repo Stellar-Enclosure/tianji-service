@@ -99,4 +99,11 @@ public class TianjiIntegratedRuntimeProperties {
             "gemini-3-8-flash", 128_000,
             "gpt-6-luna", 128_000
     ));
+
+    /**
+     * Phase 3 governed dual-scope long-term memory embedding & retention defaults.
+     */
+    private String memoryEmbeddingModel = "bge-m3";
+    private int memoryEmbeddingDimensions = 1024;
+    private Duration memoryDefaultTtl = Duration.ofDays(180);
 }

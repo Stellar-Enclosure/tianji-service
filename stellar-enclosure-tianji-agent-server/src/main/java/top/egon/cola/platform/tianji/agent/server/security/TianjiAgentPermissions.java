@@ -68,6 +68,27 @@ import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.P
 @PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.contextContentSelf", defaultLocale = "en-US",
         defaults = {@LocalizedText(locale = "en-US", text = "Read owned decrypted 7-day turn context payload"),
                 @LocalizedText(locale = "zh-CN", text = "查看本人运行轮次 7 天内加密上下文正文")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.memoryCenterOverview", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Read personal dual-scope memory overview and profile toggle"),
+                @LocalizedText(locale = "zh-CN", text = "查看个人双作用域记忆概览与画像开关")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.memoryCenterList", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "List personal long-term memories across profile and Agent scopes"),
+                @LocalizedText(locale = "zh-CN", text = "查询个人长期记忆条目列表")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.memoryCenterUpdate", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Edit and correct a personal long-term memory entry"),
+                @LocalizedText(locale = "zh-CN", text = "编辑修订个人长期记忆条目")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.memoryCenterForget", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Forget and erase a personal long-term memory entry"),
+                @LocalizedText(locale = "zh-CN", text = "遗忘并擦除个人长期记忆条目")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.memoryCenterUndo", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Undo automatic memories written by an owned Agent turn"),
+                @LocalizedText(locale = "zh-CN", text = "一键撤销指定轮次自动记住的记忆")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.memoryCenterProfilePref", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Toggle personal cross-Agent user profile memory sharing"),
+                @LocalizedText(locale = "zh-CN", text = "切换本人跨 Agent 画像记忆开关")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.memoryCenterAccessLogs", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Read personal memory recall, write, and gate decision logs"),
+                @LocalizedText(locale = "zh-CN", text = "查询个人记忆召回、写入与门禁日志")})
 @PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.list", defaultLocale = "en-US",
         defaults = @LocalizedText(locale = "en-US", text = "List owned Agent runs"))
 @PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.siCatalog", defaultLocale = "en-US",
@@ -225,6 +246,13 @@ public final class TianjiAgentPermissions {
     public static final String CONTEXT_SNAPSHOTS_API = "tianji.api.agent.contextSnapshots";
     public static final String CONTEXT_MANIFEST_SELF_API = "tianji.api.agent.contextManifestSelf";
     public static final String CONTEXT_CONTENT_SELF_API = "tianji.api.agent.contextContentSelf";
+    public static final String MEMORY_CENTER_OVERVIEW_API = "tianji.api.agent.memoryCenterOverview";
+    public static final String MEMORY_CENTER_LIST_API = "tianji.api.agent.memoryCenterList";
+    public static final String MEMORY_CENTER_UPDATE_API = "tianji.api.agent.memoryCenterUpdate";
+    public static final String MEMORY_CENTER_FORGET_API = "tianji.api.agent.memoryCenterForget";
+    public static final String MEMORY_CENTER_UNDO_API = "tianji.api.agent.memoryCenterUndo";
+    public static final String MEMORY_CENTER_PROFILE_PREF_API = "tianji.api.agent.memoryCenterProfilePref";
+    public static final String MEMORY_CENTER_ACCESS_LOGS_API = "tianji.api.agent.memoryCenterAccessLogs";
     public static final String LIST_API = "tianji.api.agent.list";
     public static final String SI_CATALOG_API = "tianji.api.agent.siCatalog";
     public static final String KNOWLEDGE_BASES_API = "tianji.api.agent.knowledgeBases";

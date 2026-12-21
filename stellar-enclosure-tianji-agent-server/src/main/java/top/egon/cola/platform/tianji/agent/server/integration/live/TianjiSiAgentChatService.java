@@ -467,6 +467,7 @@ public class TianjiSiAgentChatService {
             finishedPayload.put("message", assistantMessage);
             finishedPayload.put("durationMs", result.durationMs());
             finishedPayload.put("ragExecution", result.ragExecution());
+            finishedPayload.put("autoWrittenMemories", result.autoWrittenMemories());
             writeSseFrame(outputStream, writeLock, "run_finished", finishedPayload);
         } catch (RuntimeException ex) {
             if (observation != null) observation.finish(TianjiSiAgentFlowExecutionService.terminalFailure(ex, cancelledFlag.get()),
