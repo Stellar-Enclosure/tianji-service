@@ -193,6 +193,18 @@ public class TianjiContextObservabilityMetrics {
                 .increment();
     }
 
+    public void recordAdminContentRead(long tenantId, String resourceKind) {
+        if (meterRegistry == null) {
+            return;
+        }
+        Counter.builder("tianji_context_admin_content_read_total")
+                .description("Total audited high-privilege admin content inspections")
+                .tag("tenant", Long.toString(tenantId))
+                .tag("resource_kind", safeTag(resourceKind))
+                .register(meterRegistry)
+                .increment();
+    }
+
     private static String safeTag(@Nullable String raw) {
         return (raw == null || raw.isBlank()) ? "unknown" : raw.trim();
     }

@@ -89,6 +89,21 @@ import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.P
 @PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.memoryCenterAccessLogs", defaultLocale = "en-US",
         defaults = {@LocalizedText(locale = "en-US", text = "Read personal memory recall, write, and gate decision logs"),
                 @LocalizedText(locale = "zh-CN", text = "查询个人记忆召回、写入与门禁日志")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.memoryCenterAuditTrail", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Read personal immutable audit trail of admin content inspections"),
+                @LocalizedText(locale = "zh-CN", text = "查看谁查看过我的上下文与长期记忆内容")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.observabilitySummary", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Read desensitized per-Agent context and memory metrics within data scope"),
+                @LocalizedText(locale = "zh-CN", text = "查看权限范围内按 Agent 聚合的脱敏上下文与记忆指标")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.observabilityRuns", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "List desensitized turn context manifests within data scope"),
+                @LocalizedText(locale = "zh-CN", text = "查询权限范围内近期脱敏轮次上下文清单")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.observabilityInspectContent", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Audited high-privilege inspection of redacted turn context payload"),
+                @LocalizedText(locale = "zh-CN", text = "强制事由留痕审计查看脱敏运行轮次上下文正文")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.observabilityInspectMemories", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Audited high-privilege inspection of user long-term memories"),
+                @LocalizedText(locale = "zh-CN", text = "强制事由留痕审计查看目标用户长期记忆")})
 @PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.list", defaultLocale = "en-US",
         defaults = @LocalizedText(locale = "en-US", text = "List owned Agent runs"))
 @PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.siCatalog", defaultLocale = "en-US",
@@ -253,6 +268,11 @@ public final class TianjiAgentPermissions {
     public static final String MEMORY_CENTER_UNDO_API = "tianji.api.agent.memoryCenterUndo";
     public static final String MEMORY_CENTER_PROFILE_PREF_API = "tianji.api.agent.memoryCenterProfilePref";
     public static final String MEMORY_CENTER_ACCESS_LOGS_API = "tianji.api.agent.memoryCenterAccessLogs";
+    public static final String MEMORY_CENTER_AUDIT_TRAIL_API = "tianji.api.agent.memoryCenterAuditTrail";
+    public static final String OBSERVABILITY_SUMMARY_API = "tianji.api.agent.observabilitySummary";
+    public static final String OBSERVABILITY_RUNS_API = "tianji.api.agent.observabilityRuns";
+    public static final String OBSERVABILITY_INSPECT_CONTENT_API = "tianji.api.agent.observabilityInspectContent";
+    public static final String OBSERVABILITY_INSPECT_MEMORIES_API = "tianji.api.agent.observabilityInspectMemories";
     public static final String LIST_API = "tianji.api.agent.list";
     public static final String SI_CATALOG_API = "tianji.api.agent.siCatalog";
     public static final String KNOWLEDGE_BASES_API = "tianji.api.agent.knowledgeBases";

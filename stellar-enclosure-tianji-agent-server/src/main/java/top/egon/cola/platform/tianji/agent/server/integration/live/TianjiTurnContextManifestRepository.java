@@ -261,6 +261,72 @@ public class TianjiTurnContextManifestRepository {
                 Timestamp.from(cutoff));
     }
 
+    public List<TurnContextManifestRecordVO> listDataScopeBoundedRecent(
+            long tenantId,
+            @Nullable String agentKey,
+            int limit) {
+        int bounded = Math.max(1, Math.min(500, limit));
+        String trimmedAgent = (agentKey == null || agentKey.isBlank()) ? null : agentKey.trim();
+        if (jdbc == null) {
+            return inlineStore.values().stream()
+                    .filter(r -> r.tenantId() == tenantId)
+                    .filter(r -> trimmedAgent == null || trimmedAgent.equals(r.agentKey()))
+                    .sorted(Comparator.comparing(TurnContextManifestRecordVO::createdAt).reversed())
+                    .limit(bounded)
+                    .toList();
+        }
+        StringBuilder sql = new StringBuilder("""
+                SELECT m.tenant_id, m.owner_issuer, m.owner_type, m.owner_id, m.chat_id, m.run_id, m.turn_id,
+                       m.agent_key, m.agent_version, m.agent_content_sha256, m.model_alias,
+                       m.window_tokens, m.output_reserve, m.estimated_input_tokens,
+                       m.actual_input_tokens, m.cached_tokens, m.output_tokens,
+                       m.zones::text AS zones, m.sources::text AS sources, m.trims::text AS trims,
+                       m.compaction::text AS compaction, m.memory::text AS memory,
+                       m.content_ref, m.content_sha256, m.content_expires_at,
+                       m.org_id, m.dept_id, m.create_user_id, m.created_at
+                FROM tianji_agent.agent_turn_context_manifest m
+                WHERE m.tenant_id = ?
+                """);
+        List<Object> params = new ArrayList<>();
+        params.add(tenantId);
+        if (trimmedAgent != null) {
+            sql.append(" AND m.agent_key = ?");
+            params.add(trimmedAgent);
+        }
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard("m"));
+        sql.append(" ORDER BY m.created_at DESC, m.run_id DESC LIMIT ?");
+        params.add(bounded);
+        return jdbc.query(sql.toString(), (rs, idx) -> mapRow(rs), params.toArray());
+    }
+
+    public Optional<TurnContextManifestRecordVO> findDataScopeBoundedByRunId(long tenantId, String runId) {
+        if (runId == null || runId.isBlank()) {
+            return Optional.empty();
+        }
+        String trimmed = runId.trim();
+        if (jdbc == null) {
+            TurnContextManifestRecordVO row = inlineStore.get(inlineKey(tenantId, trimmed));
+            return Optional.ofNullable(row);
+        }
+        StringBuilder sql = new StringBuilder("""
+                SELECT m.tenant_id, m.owner_issuer, m.owner_type, m.owner_id, m.chat_id, m.run_id, m.turn_id,
+                       m.agent_key, m.agent_version, m.agent_content_sha256, m.model_alias,
+                       m.window_tokens, m.output_reserve, m.estimated_input_tokens,
+                       m.actual_input_tokens, m.cached_tokens, m.output_tokens,
+                       m.zones::text AS zones, m.sources::text AS sources, m.trims::text AS trims,
+                       m.compaction::text AS compaction, m.memory::text AS memory,
+                       m.content_ref, m.content_sha256, m.content_expires_at,
+                       m.org_id, m.dept_id, m.create_user_id, m.created_at
+                FROM tianji_agent.agent_turn_context_manifest m
+                WHERE m.tenant_id = ? AND m.run_id = ?
+                """);
+        List<Object> params = new ArrayList<>();
+        params.add(tenantId);
+        params.add(trimmed);
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard("m"));
+        return jdbc.query(sql.toString(), (rs, idx) -> mapRow(rs), params.toArray()).stream().findFirst();
+    }
+
     public static PreviousTurnDiffVO computeDiff(
             TurnContextManifestRecordVO current,
             @Nullable TurnContextManifestRecordVO previous) {

@@ -25,6 +25,11 @@
       "version": 21,
       "file": "V21__add_memory_observability_and_profile_toggle.sql",
       "sha256": "494e45192894281fd327ec256f2f5b88709218804f03b19b4136f5567009ee40"
+    },
+    {
+      "version": 22,
+      "file": "V22__add_observability_access_audit.sql",
+      "sha256": "8ac07f6c99f0749de33f58fd01e8211656ba9f4e968aa9935a91f1793e6674cb"
     }
   ]
 }

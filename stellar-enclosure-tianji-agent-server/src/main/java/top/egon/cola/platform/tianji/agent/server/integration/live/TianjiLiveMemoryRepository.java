@@ -825,6 +825,32 @@ public class TianjiLiveMemoryRepository {
                 rs.getTimestamp("created_at").toInstant()), params.toArray());
     }
 
+    public Map<String, Long> countDataScopeBoundedGateDropsByAgent(long tenantId) {
+        if (jdbc == null) {
+            Map<String, Long> out = new LinkedHashMap<>();
+            for (MemoryAccessLogVO row : inlineAccessLogs) {
+                if (row.tenantId() == tenantId && "DROP_GATE".equals(row.action()) && !row.agentKey().isBlank()) {
+                    out.merge(row.agentKey(), 1L, Long::sum);
+                }
+            }
+            return out;
+        }
+        StringBuilder sql = new StringBuilder("""
+                SELECT l.agent_key, COUNT(*) AS cnt
+                FROM tianji_agent.agent_memory_access_log l
+                WHERE l.tenant_id = ? AND l.action = 'DROP_GATE' AND l.agent_key <> ''
+                """);
+        List<Object> params = new ArrayList<>();
+        params.add(tenantId);
+        TianquanDataScopeSqlHelper.appendReadPredicate(sql, params, TianquanDataScopeSqlHelper.SqlColumns.standard("l"));
+        sql.append(" GROUP BY l.agent_key");
+        Map<String, Long> out = new LinkedHashMap<>();
+        jdbc.query(sql.toString(), rs -> {
+            out.put(rs.getString("agent_key"), rs.getLong("cnt"));
+        }, params.toArray());
+        return out;
+    }
+
     // --- Internal JDBC & Inline Helpers ---
 
     private void ensureScopeLocked(TrustedAgentActor actor, String ownerType, String scopeId, Instant ts) {

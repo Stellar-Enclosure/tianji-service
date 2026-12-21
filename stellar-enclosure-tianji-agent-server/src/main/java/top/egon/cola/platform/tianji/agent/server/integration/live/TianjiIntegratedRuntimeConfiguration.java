@@ -253,6 +253,28 @@ public class TianjiIntegratedRuntimeConfiguration {
                 objectMappers.getIfAvailable(ObjectMapper::new));
     }
 
+    @Bean("tianjiObservabilityAdminService")
+    TianjiObservabilityAdminService tianjiObservabilityAdminService(
+            @Qualifier("dataSource") ObjectProvider<DataSource> primaryDataSource,
+            ObjectProvider<DataSource> fallbackDataSources,
+            @Qualifier("tianjiTurnContextManifestRepository") TianjiTurnContextManifestRepository manifestRepository,
+            @Qualifier("tianjiLiveMemoryRepository") TianjiLiveMemoryRepository memoryRepository,
+            @Qualifier("tianjiLiveMemoryService") TianjiLiveMemoryService memoryService,
+            @Qualifier("tianjiAgentObjectStorageService") TianjiAgentObjectStorageService storageService,
+            @Qualifier("tianjiContextContentCryptoService") TianjiContextContentCryptoService cryptoService,
+            @Qualifier("tianjiContextObservabilityMetrics") TianjiContextObservabilityMetrics contextMetrics) {
+        DataSource dataSource = primaryDataSource.getIfAvailable(fallbackDataSources::getIfUnique);
+        JdbcTemplate jdbcTemplate = dataSource != null ? new JdbcTemplate(dataSource) : null;
+        return new TianjiObservabilityAdminService(
+                jdbcTemplate,
+                manifestRepository,
+                memoryRepository,
+                memoryService,
+                storageService,
+                cryptoService,
+                contextMetrics);
+    }
+
     @Bean("tianjiSiAgentFlowExecutionService")
     TianjiSiAgentFlowExecutionService tianjiSiAgentFlowExecutionService(
             @Qualifier("tianjiSiCatalogHttpClient") TianshuSiCatalogHttpClient tianshuClient,

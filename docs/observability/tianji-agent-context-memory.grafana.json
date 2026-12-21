@@ -1,0 +1,152 @@
+{
+  "id": null,
+  "uid": "tianji-agent-context-memory",
+  "title": "天机 Agent 上下文与记忆",
+  "description": "天机智能体上下文工程分区 Token、Prompt 缓存命中率、预算裁剪、滚动摘要压缩、长期记忆召回/写入/门禁拦截与高权限审计读取观测。",
+  "tags": [
+    "stellar-enclosure",
+    "tianji",
+    "agent-context",
+    "agent-memory"
+  ],
+  "editable": true,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "timezone": "browser",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "templating": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "各分区组装 Token 均值 (Z0-Z5 / TOTAL)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "stage12-prometheus"
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "stage12-prometheus" },
+          "expr": "sum by (agent_key, zone) (rate(tianji_context_tokens_sum[5m])) / clamp_min(sum by (agent_key, zone) (rate(tianji_context_tokens_count[5m])), 1e-9)",
+          "refId": "A",
+          "legendFormat": "{{agent_key}} · {{zone}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+    },
+    {
+      "id": 2,
+      "title": "上游 Prompt 缓存命中率",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "stage12-prometheus"
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "stage12-prometheus" },
+          "expr": "avg by (agent_key, model_alias) (tianji_llm_cached_tokens_ratio_max) or vector(0)",
+          "refId": "A",
+          "legendFormat": "{{agent_key}} ({{model_alias}})"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percentunit" }, "overrides": [] }
+    },
+    {
+      "id": 3,
+      "title": "上下文预算裁剪与滚动摘要压缩累计次数",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "stage12-prometheus"
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "stage12-prometheus" },
+          "expr": "sum by (agent_key, mode) (tianji_context_compaction_total) or vector(0)",
+          "refId": "A",
+          "legendFormat": "compaction · {{agent_key}} ({{mode}})"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "stage12-prometheus" },
+          "expr": "sum by (agent_key, reason) (tianji_context_trim_total) or vector(0)",
+          "refId": "B",
+          "legendFormat": "trim · {{agent_key}} ({{reason}})"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+    },
+    {
+      "id": 4,
+      "title": "长期记忆双作用域召回命中累计 (user:profile vs agent)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "stage12-prometheus"
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "stage12-prometheus" },
+          "expr": "sum by (agent_key, scope_kind) (tianji_memory_recall_hits_sum)",
+          "refId": "A",
+          "legendFormat": "{{agent_key}} · {{scope_kind}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+    },
+    {
+      "id": 5,
+      "title": "长期记忆自动写入、修订与遗忘累计",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "stage12-prometheus"
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "stage12-prometheus" },
+          "expr": "sum by (agent_key, scope_kind, action, reason_code) (tianji_memory_write_total)",
+          "refId": "A",
+          "legendFormat": "{{agent_key}} · {{scope_kind}} · {{action}} ({{reason_code}})"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+    },
+    {
+      "id": 6,
+      "title": "安全门禁拦截与高权限正文审计读取监控",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "stage12-prometheus"
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "stage12-prometheus" },
+          "expr": "sum by (agent_key, gate) (tianji_memory_gate_reject_total) or vector(0)",
+          "refId": "A",
+          "legendFormat": "gate_reject · {{agent_key}} ({{gate}})"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "stage12-prometheus" },
+          "expr": "sum by (tenant, resource_kind) (tianji_context_admin_content_read_total) or vector(0)",
+          "refId": "B",
+          "legendFormat": "admin_audit_read · tenant={{tenant}} ({{resource_kind}})"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+    }
+  ]
+}

@@ -293,7 +293,8 @@ public class TianjiAgentTianquanSessionBridgeFilter extends OncePerRequestFilter
     private static boolean isPortalSharedAgentPath(String path) {
         return path != null && (path.startsWith("/api/tianji/v1/agent-runs/chats")
                 || path.startsWith("/api/tianji/v1/agent-runs/catalog/")
-                || path.startsWith("/api/tianji/v1/agent-runs/extensions"));
+                || path.startsWith("/api/tianji/v1/agent-runs/extensions")
+                || path.startsWith("/api/tianji/v1/memories/center"));
     }
 
     static DataScopeDecision translateCompiledScope(

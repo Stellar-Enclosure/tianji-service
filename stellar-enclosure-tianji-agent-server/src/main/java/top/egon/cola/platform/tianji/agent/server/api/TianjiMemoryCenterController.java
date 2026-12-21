@@ -10,6 +10,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
@@ -33,6 +34,8 @@ import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiLiveMem
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiLiveMemoryService.MemoryCenterItemVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiLiveMemoryService.MemoryCenterOverviewVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiLiveMemoryService.UndoRunResultVO;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiObservabilityAdminService;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiObservabilityAdminService.ObservabilityAccessAuditVO;
 import top.egon.cola.platform.tianji.agent.server.security.TianjiAgentAccess;
 import top.egon.cola.platform.tianji.agent.server.security.TianjiAgentPermissions;
 import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScope;
@@ -68,6 +71,7 @@ public class TianjiMemoryCenterController {
 
     private final TianjiLiveMemoryService memoryService;
     private final TianjiAgentAccess access;
+    private final ObjectProvider<TianjiObservabilityAdminService> observabilityAdminServices;
 
     @Operation(operationId = "tianji.agent.memoryCenter.overview",
             summary = "Read personal dual-scope memory overview and cross-Agent profile toggle")
@@ -195,6 +199,38 @@ public class TianjiMemoryCenterController {
         var actor = access.require(TianjiAgentPermissions.MEMORY_CENTER_ACCESS_LOGS_API).actor();
         List<MemoryAccessLogVO> items = memoryService.listOwnedAccessLogs(actor, scopeId, runId, action, limit);
         return noStore(Map.of("items", items, "total", items.size()));
+    }
+
+    @Operation(operationId = "tianji.agent.memoryCenter.auditTrail",
+            summary = "List personal immutable audit records of admin content and memory inspections")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @PermissionResource(key = TianjiAgentPermissions.MEMORY_CENTER_AUDIT_TRAIL_API, type = ResourceType.API,
+            labelPage = "tianji.permissions", labelKey = "api.agent.memoryCenterAuditTrail",
+            allowedPrincipals = {PermissionManifest.PrincipalType.USER},
+            oauthScopes = TianjiAgentPermissions.READ_SCOPE)
+    @RequiresPermissions(codes = TianjiAgentPermissions.READ)
+    @GetMapping("/audit-trail")
+    public ResponseEntity<Map<String, Object>> listAuditTrail(
+            @RequestParam(name = "limit", defaultValue = "50") @Min(1) @Max(200) int limit) {
+        var actor = access.require(TianjiAgentPermissions.MEMORY_CENTER_AUDIT_TRAIL_API).actor();
+        TianjiObservabilityAdminService adminService = observabilityAdminServices.getIfAvailable();
+        if (adminService == null) {
+            return noStore(Map.of("items", List.of(), "total", 0));
+        }
+        List<ObservabilityAccessAuditVO> rows = adminService.listOwnedAuditTrail(actor, limit);
+        List<Map<String, Object>> viewItems = rows.stream().map(r -> {
+            Map<String, Object> m = new java.util.LinkedHashMap<>();
+            m.put("auditId", r.auditId());
+            m.put("viewerSubject", r.viewerSubject());
+            m.put("resourceKind", r.resourceKind());
+            m.put("targetRunId", r.targetRunId());
+            m.put("targetScopeId", r.targetScopeId());
+            m.put("targetMemoryId", r.targetMemoryId());
+            m.put("reason", r.reason());
+            m.put("createdAt", r.createdAt());
+            return m;
+        }).toList();
+        return noStore(Map.of("items", viewItems, "total", viewItems.size()));
     }
 
     private static <T> ResponseEntity<T> noStore(T body) {
