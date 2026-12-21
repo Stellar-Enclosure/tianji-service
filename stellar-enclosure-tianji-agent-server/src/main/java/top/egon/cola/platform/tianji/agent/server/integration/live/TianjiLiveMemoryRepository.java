@@ -255,7 +255,7 @@ public class TianjiLiveMemoryRepository {
                                    r.supersedes_revision, r.confidence, r.reason_code,
                                    r.content_json::text AS content_json, r.source_json::text AS source_json,
                                    CASE WHEN v.embedding IS NOT NULL
-                                        THEN GREATEST(0.0, 1.0 - (v.embedding <=> CAST(? AS public.vector)))
+                                        THEN GREATEST(0.0, 1.0 - (v.embedding OPERATOR(public.<=>) CAST(? AS public.vector)))
                                         ELSE 0.35 END AS vector_similarity
                             FROM tianji_agent.agent_memory_entry e
                             JOIN tianji_agent.agent_memory_revision r
