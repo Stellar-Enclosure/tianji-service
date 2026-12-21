@@ -1,6 +1,8 @@
 package top.egon.cola.platform.tianji.agent.server.integration.live;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.tracing.Tracer;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -147,6 +149,54 @@ public class TianjiIntegratedRuntimeConfiguration {
         return new AgentFlowFactory(new SpringAiModelAdapterFactory(), null);
     }
 
+    @Bean("tianjiContextObservabilityMetrics")
+    TianjiContextObservabilityMetrics tianjiContextObservabilityMetrics(
+            ObjectProvider<MeterRegistry> meterRegistries,
+            ObjectProvider<Tracer> tracers) {
+        return new TianjiContextObservabilityMetrics(
+                meterRegistries.getIfAvailable(),
+                tracers.getIfAvailable());
+    }
+
+    @Bean("tianjiTurnContextAssembler")
+    TianjiTurnContextAssembler tianjiTurnContextAssembler(ObjectProvider<ObjectMapper> objectMappers) {
+        return new TianjiTurnContextAssembler(objectMappers.getIfAvailable(ObjectMapper::new));
+    }
+
+    @Bean("tianjiContextContentCryptoService")
+    TianjiContextContentCryptoService tianjiContextContentCryptoService(
+            TianjiIntegratedRuntimeProperties properties,
+            ObjectProvider<ObjectMapper> objectMappers) {
+        return new TianjiContextContentCryptoService(
+                properties,
+                objectMappers.getIfAvailable(ObjectMapper::new));
+    }
+
+    @Bean("tianjiTurnContextManifestRepository")
+    TianjiTurnContextManifestRepository tianjiTurnContextManifestRepository(
+            @Qualifier("dataSource") ObjectProvider<DataSource> primaryDataSource,
+            ObjectProvider<DataSource> fallbackDataSources,
+            ObjectProvider<ObjectMapper> objectMappers) {
+        DataSource dataSource = primaryDataSource.getIfAvailable(fallbackDataSources::getIfUnique);
+        JdbcTemplate jdbcTemplate = dataSource != null ? new JdbcTemplate(dataSource) : null;
+        return new TianjiTurnContextManifestRepository(jdbcTemplate, objectMappers.getIfAvailable(ObjectMapper::new));
+    }
+
+    @Bean("tianjiTurnContextService")
+    TianjiTurnContextService tianjiTurnContextService(
+            @Qualifier("tianjiTurnContextManifestRepository") TianjiTurnContextManifestRepository manifestRepository,
+            @Qualifier("tianjiAgentObjectStorageService") TianjiAgentObjectStorageService storageService,
+            @Qualifier("tianjiContextContentCryptoService") TianjiContextContentCryptoService cryptoService,
+            @Qualifier("tianjiContextObservabilityMetrics") TianjiContextObservabilityMetrics contextMetrics,
+            TianjiIntegratedRuntimeProperties properties) {
+        return new TianjiTurnContextService(
+                manifestRepository,
+                storageService,
+                cryptoService,
+                contextMetrics,
+                properties.isContextRetentionCleanupEnabled());
+    }
+
     @Bean("tianjiSiAgentFlowExecutionService")
     TianjiSiAgentFlowExecutionService tianjiSiAgentFlowExecutionService(
             @Qualifier("tianjiSiCatalogHttpClient") TianshuSiCatalogHttpClient tianshuClient,
@@ -161,7 +211,10 @@ public class TianjiIntegratedRuntimeConfiguration {
             @Qualifier("tianjiKataSandboxHttpClient") TianjiKataSandboxHttpClient sandboxClient,
             @Qualifier("tianjiAgentObjectStorageService") TianjiAgentObjectStorageService storageService,
             @Qualifier("tianjiExtensionOnboardingService") TianjiExtensionOnboardingService onboardingService,
-            ObjectProvider<TianjiObservationService> observations) {
+            ObjectProvider<TianjiObservationService> observations,
+            @Qualifier("tianjiTurnContextAssembler") TianjiTurnContextAssembler contextAssembler,
+            @Qualifier("tianjiTurnContextService") TianjiTurnContextService turnContextService,
+            @Qualifier("tianjiContextObservabilityMetrics") TianjiContextObservabilityMetrics contextMetrics) {
         ChatModel chatModel = yuhengSpringAiChatModel;
         return new TianjiSiAgentFlowExecutionService(
                 tianshuClient,
@@ -176,7 +229,10 @@ public class TianjiIntegratedRuntimeConfiguration {
                 sandboxClient,
                 storageService,
                 onboardingService,
-                observations.getIfAvailable()
+                observations.getIfAvailable(),
+                contextAssembler,
+                turnContextService,
+                contextMetrics
         );
     }
 

@@ -402,7 +402,11 @@ public class TianjiSiAgentChatService {
                             null,
                             session.chatId(),
                             activeSkillKey,
-                            loadedAttachments, command.orchestrationMode(), command.searchMode()),
+                            loadedAttachments,
+                            command.orchestrationMode(),
+                            command.searchMode(),
+                            session.messages(),
+                            userMessageId),
                     observer);
 
             String finalStatus = cancelledFlag.get() ? "CANCELLED" : result.status();
@@ -454,8 +458,15 @@ public class TianjiSiAgentChatService {
             Map<String, Object> errPayload = new LinkedHashMap<>();
             errPayload.put("chatId", session.chatId());
             errPayload.put("runId", rootRunIdRef.get());
-            errPayload.put("code", ex instanceof top.egon.cola.component.common.core.exception.CommonException common
-                    && common.getStatus().startsWith("RAG_") ? common.getStatus() : "CHAT_EXECUTION_FAILED");
+            String errorCode = "CHAT_EXECUTION_FAILED";
+            if (ex instanceof top.egon.cola.component.common.core.exception.CommonException common
+                    && common.getStatus().startsWith("RAG_")) {
+                errorCode = common.getStatus();
+            } else if (ex instanceof AgentLedgerException ledgerEx
+                    && ledgerEx.code() == AgentErrorCodeEnum.TIANJI_BUDGET_EXCEEDED) {
+                errorCode = AgentErrorCodeEnum.TIANJI_BUDGET_EXCEEDED.name();
+            }
+            errPayload.put("code", errorCode);
             errPayload.put("message", safeClientErrorMessage(ex));
             writeSseFrame(outputStream, writeLock, "error", errPayload);
         } finally {
@@ -570,8 +581,13 @@ public class TianjiSiAgentChatService {
                 default -> "知识检索响应异常，请稍后重试。";
             };
         }
-        if (ex instanceof AgentLedgerException ledgerEx && ledgerEx.code() == AgentErrorCodeEnum.TIANJI_RESOURCE_NOT_FOUND) {
-            return "所选智能体未发布或不存在，请检查天枢超级智能目录。";
+        if (ex instanceof AgentLedgerException ledgerEx) {
+            if (ledgerEx.code() == AgentErrorCodeEnum.TIANJI_RESOURCE_NOT_FOUND) {
+                return "所选智能体未发布或不存在，请检查天枢超级智能目录。";
+            }
+            if (ledgerEx.code() == AgentErrorCodeEnum.TIANJI_BUDGET_EXCEEDED) {
+                return "当前对话上下文超出模型窗口预算，请新建对话或精简输入内容后重试。";
+            }
         }
         return "智能助手当前响应异常，请稍后重试。";
     }

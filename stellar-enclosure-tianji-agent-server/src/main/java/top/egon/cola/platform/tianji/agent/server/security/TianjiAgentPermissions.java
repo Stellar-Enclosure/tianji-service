@@ -62,6 +62,12 @@ import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.P
         defaults = @LocalizedText(locale = "en-US", text = "Read owned Agent recovery evidence"))
 @PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.contextSnapshots", defaultLocale = "en-US",
         defaults = @LocalizedText(locale = "en-US", text = "Read prepared Agent context metadata"))
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.contextManifestSelf", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Read owned turn context manifest and zone token breakdown"),
+                @LocalizedText(locale = "zh-CN", text = "查看本人运行轮次上下文清单与分区 Token 构成")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.contextContentSelf", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Read owned decrypted 7-day turn context payload"),
+                @LocalizedText(locale = "zh-CN", text = "查看本人运行轮次 7 天内加密上下文正文")})
 @PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.list", defaultLocale = "en-US",
         defaults = @LocalizedText(locale = "en-US", text = "List owned Agent runs"))
 @PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.siCatalog", defaultLocale = "en-US",
@@ -217,6 +223,8 @@ public final class TianjiAgentPermissions {
     public static final String GET_API = "tianji.api.agent.get";
     public static final String RECOVERY_DISPOSITION_API = "tianji.api.agent.recovery.disposition";
     public static final String CONTEXT_SNAPSHOTS_API = "tianji.api.agent.contextSnapshots";
+    public static final String CONTEXT_MANIFEST_SELF_API = "tianji.api.agent.contextManifestSelf";
+    public static final String CONTEXT_CONTENT_SELF_API = "tianji.api.agent.contextContentSelf";
     public static final String LIST_API = "tianji.api.agent.list";
     public static final String SI_CATALOG_API = "tianji.api.agent.siCatalog";
     public static final String KNOWLEDGE_BASES_API = "tianji.api.agent.knowledgeBases";

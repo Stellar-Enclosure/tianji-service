@@ -122,11 +122,15 @@ public class TianshuSiCatalogHttpClient {
         return Optional.of(new AgentPublicationVO(summary,
                 runtime.path("maxTokens").isInt() ? runtime.path("maxTokens").asInt() : 2048,
                 runtime.path("temperature").isNumber() ? runtime.path("temperature").asDouble() : 0.2d,
-                TianjiSandboxPolicyVO.read(spec), TianjiRagPolicyVO.read(spec)));
+                TianjiSandboxPolicyVO.read(spec),
+                TianjiRagPolicyVO.read(spec),
+                TianjiContextPolicyVO.read(spec, properties.getModelWindowTokens(), model),
+                TianjiMemoryPolicyVO.read(spec)));
     }
 
     private record AgentPublicationVO(SiAgentSummaryVO summary, int maxTokens, double temperature,
-                                      TianjiSandboxPolicyVO sandbox, TianjiRagPolicyVO ragPolicy) { }
+                                      TianjiSandboxPolicyVO sandbox, TianjiRagPolicyVO ragPolicy,
+                                      TianjiContextPolicyVO contextPolicy, TianjiMemoryPolicyVO memoryPolicy) { }
 
     public Optional<ResolvedSiAgentVO> resolveAgentBundle(long tenantId, String agentKey, @Nullable Long requestedVersion) {
         if (agentKey == null || agentKey.isBlank()) {
@@ -199,7 +203,9 @@ public class TianshuSiCatalogHttpClient {
 
         return Optional.of(new ResolvedSiAgentVO(
                 summary, composed.toString(), prompts, legacySkillSnippets, visibleSkillBundles,
-                dynamicVisibleMcps, publication.maxTokens(), publication.temperature(), publication.sandbox(), publication.ragPolicy()));
+                dynamicVisibleMcps, publication.maxTokens(), publication.temperature(),
+                publication.sandbox(), publication.ragPolicy(),
+                publication.contextPolicy(), publication.memoryPolicy()));
     }
 
     /**
@@ -965,7 +971,30 @@ public class TianshuSiCatalogHttpClient {
             int maxTokens,
             double temperature,
             TianjiSandboxPolicyVO sandbox,
-            TianjiRagPolicyVO ragPolicy) {
+            TianjiRagPolicyVO ragPolicy,
+            TianjiContextPolicyVO contextPolicy,
+            TianjiMemoryPolicyVO memoryPolicy) {
+
+        public ResolvedSiAgentVO {
+            contextPolicy = contextPolicy == null ? TianjiContextPolicyVO.defaults() : contextPolicy;
+            memoryPolicy = memoryPolicy == null ? TianjiMemoryPolicyVO.defaults() : memoryPolicy;
+        }
+
+        public ResolvedSiAgentVO(
+                SiAgentSummaryVO agent,
+                String composedSystemInstruction,
+                List<ResolvedSnippetVO> resolvedPrompts,
+                List<ResolvedSnippetVO> resolvedSkills,
+                List<ResolvedSkillBundleVO> visibleSkillBundles,
+                List<ResolvedSiMcpServerVO> dynamicVisibleMcps,
+                int maxTokens,
+                double temperature,
+                TianjiSandboxPolicyVO sandbox,
+                TianjiRagPolicyVO ragPolicy) {
+            this(agent, composedSystemInstruction, resolvedPrompts, resolvedSkills, visibleSkillBundles,
+                    dynamicVisibleMcps, maxTokens, temperature, sandbox, ragPolicy,
+                    TianjiContextPolicyVO.defaults(), TianjiMemoryPolicyVO.defaults());
+        }
 
         public ResolvedSiAgentVO(SiAgentSummaryVO agent, String instruction, List<ResolvedSnippetVO> prompts,
                                  List<ResolvedSnippetVO> skills, List<ResolvedSkillBundleVO> bundles,

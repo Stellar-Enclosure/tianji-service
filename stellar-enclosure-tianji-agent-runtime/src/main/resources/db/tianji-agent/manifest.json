@@ -15,6 +15,11 @@
       "version": 19,
       "file": "V19__add_datascope_columns.sql",
       "sha256": "dad3b237446fb9b45a38754fd41b8e24508e0f4907b1aec8fef45e7c6b32e93d"
+    },
+    {
+      "version": 20,
+      "file": "V20__add_turn_context_manifest.sql",
+      "sha256": "032cf251fbc0c88822677d991eefe44b9dc7fddb8e438e0e9dd8772ef02ac8b3"
     }
   ]
 }

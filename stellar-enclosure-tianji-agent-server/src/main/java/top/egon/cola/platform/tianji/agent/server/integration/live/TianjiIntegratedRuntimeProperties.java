@@ -5,7 +5,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.net.URI;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Configuration properties for Tianji Agent's live integration with Tianshu SI catalog,
@@ -86,4 +88,15 @@ public class TianjiIntegratedRuntimeProperties {
     private long maxTotalTokensPerTurn = 65_536L;
     private int maxHistoryTurns = 10;
     private String defaultChatAgentKey = "portal-general-assistant";
+
+    /**
+     * Context engineering, per-tenant AES-GCM encrypted turn content capture, and model window budgets.
+     */
+    private String contextEncryptionKeyFile = "";
+    private Duration contextContentTtl = Duration.ofDays(7);
+    private boolean contextRetentionCleanupEnabled = true;
+    private Map<String, Integer> modelWindowTokens = new LinkedHashMap<>(Map.of(
+            "gemini-3-8-flash", 128_000,
+            "gpt-6-luna", 128_000
+    ));
 }

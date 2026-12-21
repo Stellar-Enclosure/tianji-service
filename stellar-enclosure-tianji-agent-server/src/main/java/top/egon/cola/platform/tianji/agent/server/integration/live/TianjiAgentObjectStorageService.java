@@ -511,6 +511,65 @@ public class TianjiAgentObjectStorageService implements DisposableBean {
         }
     }
 
+    public String storeToolResultOffload(
+            TrustedAgentActor actor,
+            String chatId,
+            String toolName,
+            byte[] utf8Bytes) {
+        Objects.requireNonNull(actor, "actor");
+        Objects.requireNonNull(utf8Bytes, "utf8Bytes");
+        String safeChatId = (chatId == null || chatId.isBlank()) ? "chat-ephemeral" : chatId.trim();
+        String safeTool = sanitizeFileName(toolName == null ? "tool" : toolName);
+        String offloadId = "offload-" + UUID.randomUUID().toString().replace("-", "").substring(0, 20);
+        String objectKey = "agent-tool-offloads/" + actor.tenantId() + "/" + actor.identityFingerprint()
+                + "/" + sanitizePathSegment(safeChatId) + "/" + offloadId + "-" + safeTool + ".txt";
+        putRawObject(objectKey, "text/plain", utf8Bytes);
+        StoredAssetMetaVO meta = new StoredAssetMetaVO(
+                offloadId,
+                "TOOL_OFFLOAD",
+                safeChatId,
+                safeTool + ".txt",
+                "text/plain",
+                "DOCUMENT",
+                utf8Bytes.length,
+                sha256Hex(utf8Bytes),
+                objectKey,
+                null,
+                null,
+                Instant.now());
+        saveAssetMetadata(actor, meta);
+        return offloadId;
+    }
+
+    public String readToolResultOffload(TrustedAgentActor actor, String chatId, String offloadId) {
+        Objects.requireNonNull(actor, "actor");
+        String safeChatId = (chatId == null || chatId.isBlank()) ? "chat-ephemeral" : chatId.trim();
+        StoredAssetMetaVO meta = findAssetMetadata(actor, offloadId)
+                .filter(m -> "TOOL_OFFLOAD".equals(m.assetType()) && safeChatId.equals(m.chatId()))
+                .orElseThrow(() -> new AgentLedgerException(
+                        AgentErrorCodeEnum.TIANJI_RESOURCE_NOT_FOUND,
+                        "Offloaded tool output not found: " + offloadId));
+        byte[] bytes = getRawObject(meta.objectKey());
+        return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    public void putEncryptedContextObject(String objectKey, byte[] ciphertext) {
+        Objects.requireNonNull(objectKey, "objectKey");
+        Objects.requireNonNull(ciphertext, "ciphertext");
+        putRawObject(objectKey, "application/octet-stream", ciphertext);
+    }
+
+    public byte[] getEncryptedContextObject(String objectKey) {
+        Objects.requireNonNull(objectKey, "objectKey");
+        return getRawObject(objectKey);
+    }
+
+    public void deleteEncryptedContextObject(String objectKey) {
+        if (objectKey != null && !objectKey.isBlank()) {
+            deleteRawObject(objectKey);
+        }
+    }
+
     private void requireWorkspaceStorage() {
         if ("S3".equalsIgnoreCase(properties.getStorageMode()) && s3Client == null) {
             throw new IllegalStateException("Workspace object storage is unavailable");
