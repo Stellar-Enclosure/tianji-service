@@ -10,6 +10,7 @@ import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.beans.factory.ObjectProvider;
@@ -93,6 +94,7 @@ import top.egon.cola.platform.tianji.process.server.execution.ProcessWorkerRecov
 import top.egon.cola.platform.tianji.process.server.execution.CaseStartProvenanceStore;
 import top.egon.cola.platform.tianji.process.server.execution.CasePlanItemReceiptStore;
 import top.egon.cola.platform.tianji.process.server.execution.FlowableCaseService;
+import top.egon.cola.platform.tianji.process.server.execution.FlowableCaseQueryService;
 import top.egon.cola.platform.tianji.process.server.release.ProcessModelValidator;
 import top.egon.cola.platform.tianji.process.server.release.ProcessReleaseService;
 import top.egon.cola.platform.tianji.process.server.security.TianjiProcessAccess;
@@ -331,6 +333,7 @@ public class ProcessSecurityConfiguration {
         boolean taskPublicationEnabled = environment.getProperty("stellar.tianji.process.human-tasks.publish-enabled", Boolean.class, false);
         boolean approvalVerificationEnabled = environment.getProperty("stellar.tianji.process.approval-verification.enabled", Boolean.class, false);
         boolean casesEnabled = environment.getProperty("stellar.tianji.process.cases.enabled", Boolean.class, false);
+        boolean caseReadEnabled = environment.getProperty("stellar.tianji.process.api.case-read-enabled", Boolean.class, false);
         boolean newCaseStartsEnabled = environment.getProperty("stellar.tianji.process.cases.new-starts-enabled", Boolean.class, false);
         boolean cancellationEnabled = environment.getProperty("stellar.tianji.process.cancellation.enabled", Boolean.class, false);
         if (cancellationEnabled && !enabled) throw new IllegalStateException("Process cancellation requires the Process API security boundary");
@@ -341,7 +344,7 @@ public class ProcessSecurityConfiguration {
         if (tasksEnabled && !enabled) throw new IllegalStateException("Human task API requires the Process API security boundary");
         if (taskPublicationEnabled && !tasksEnabled) throw new IllegalStateException("Governed task publication requires the human task API");
         if (approvalVerificationEnabled && !enabled) throw new IllegalStateException("Approval verification requires the Process API security boundary");
-        if (casesEnabled && !enabled) throw new IllegalStateException("Case API requires the Process API security boundary");
+        if ((casesEnabled || caseReadEnabled) && !enabled) throw new IllegalStateException("Case API requires the Process API security boundary");
         if (newCaseStartsEnabled && (!casesEnabled || !tasksEnabled)) throw new IllegalStateException("New Case starts require the Case and human task APIs");
         http.csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -371,6 +374,7 @@ public class ProcessSecurityConfiguration {
                             .requestMatchers(AUTOMATION_ACTION_ROUTES.toArray(RequestMatcher[]::new)).authenticated();
                     if (approvalVerificationEnabled) authorize.requestMatchers(ApprovalClient.PATH).authenticated();
                     if (casesEnabled) authorize.requestMatchers("/api/tianji/v1/cases/start", "/api/tianji/v1/cases/get", "/api/tianji/v1/cases/act-plan-item").authenticated();
+                    else if (caseReadEnabled) authorize.requestMatchers(HttpMethod.POST, "/api/tianji/v1/cases/get").authenticated();
                     authorize.anyRequest().denyAll();
                 });
         if (enabled) {
@@ -1076,6 +1080,34 @@ public class ProcessSecurityConfiguration {
         @Bean
         @ConditionalOnMissingBean(TianjiHumanTaskAccess.class)
         TianjiHumanTaskAccess tianjiHumanTaskAccess(TianjiProcessAccess access) { return new TianjiHumanTaskAccess(access, Clock.systemUTC()); }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnExpression("${stellar.tianji.process.api.enabled:false} && "
+            + "${stellar.tianji.process.api.case-read-enabled:false} && !${stellar.tianji.process.cases.enabled:false}")
+    static class CaseQueryConfiguration {
+        @Bean
+        @ConditionalOnMissingBean(CaseStartProvenanceStore.class)
+        CaseStartProvenanceStore caseQueryProvenanceStore(ProcessEngine process) {
+            var configuration = processConfiguration(process);
+            var store = new CaseStartProvenanceStore(caseDataSource(configuration), configuration.getDatabaseSchema());
+            store.verifyReadStorage();
+            return store;
+        }
+
+        @Bean
+        @ConditionalOnMissingBean(TianjiCaseAccess.class)
+        TianjiCaseAccess tianjiCaseQueryAccess(TianjiProcessAccess access) {
+            return new TianjiCaseAccess(access, Clock.systemUTC());
+        }
+
+        @Bean
+        @ConditionalOnMissingBean(FlowableCaseQueryService.class)
+        FlowableCaseQueryService flowableCaseQueryService(ProcessEngine process, CmmnEngine cmmn, DmnEngine dmn,
+                ProcessModelValidator validator, CaseStartProvenanceStore provenance) {
+            return new FlowableCaseQueryService(processConfiguration(process), caseConfiguration(cmmn), decisionConfiguration(dmn),
+                    validator, provenance);
+        }
     }
 
     @Configuration(proxyBeanMethods = false)

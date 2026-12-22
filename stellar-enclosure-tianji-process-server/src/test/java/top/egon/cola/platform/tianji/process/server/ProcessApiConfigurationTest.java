@@ -19,6 +19,9 @@ import top.egon.cola.platform.tianji.process.server.api.AgentResultInboxControll
 import top.egon.cola.platform.tianji.process.server.api.HumanTaskController;
 import top.egon.cola.platform.tianji.process.server.api.HumanTaskRequestBodyAdvice;
 import top.egon.cola.platform.tianji.process.server.api.ApprovalVerificationController;
+import top.egon.cola.platform.tianji.process.server.api.CaseController;
+import top.egon.cola.platform.tianji.process.server.api.CaseQueryController;
+import top.egon.cola.platform.tianji.process.server.execution.FlowableCaseQueryService;
 import top.egon.cola.platform.tianji.contract.orchestration.ApprovalClient;
 import top.egon.cola.platform.tianji.contract.orchestration.ApprovalRequesterTypeEnum;
 import top.egon.cola.platform.tianji.process.server.task.ApprovalConsumerRegistry;
@@ -452,11 +455,84 @@ class ProcessApiConfigurationTest {
             assertThat(context).hasFailed();
             assertThat(context.getStartupFailure()).hasRootCauseMessage("New Case starts require the Case and human task APIs");
         });
-        runner.run(context -> assertThat(context).doesNotHaveBean(top.egon.cola.platform.tianji.process.server.api.CaseController.class));
+        runner.withPropertyValues("stellar.tianji.process.api.case-read-enabled=true").run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).hasRootCauseMessage("Case API requires the Process API security boundary");
+        });
+        runner.run(context -> {
+            assertThat(context).doesNotHaveBean(CaseController.class);
+            assertThat(context).doesNotHaveBean(CaseQueryController.class);
+        });
     }
 
     @Test
-    void enabled_case_assembly_keeps_reads_and_tasks_when_new_starts_are_off_and_shares_provenance() {
+    void case_read_only_assembly_registers_only_the_post_query_without_mutation_or_completion_beans() {
+        var source = mock(DataSource.class);
+        var manager = new DataSourceTransactionManager(source);
+        var process = mock(ProcessEngine.class);
+        var processConfiguration = mock(SpringProcessEngineConfiguration.class);
+        var cmmn = mock(CmmnEngine.class);
+        var cmmnConfiguration = mock(SpringCmmnEngineConfiguration.class);
+        var dmn = mock(DmnEngine.class);
+        var decisionConfiguration = mock(SpringDmnEngineConfiguration.class);
+        when(process.getProcessEngineConfiguration()).thenReturn(processConfiguration);
+        when(processConfiguration.getTransactionManager()).thenReturn(manager);
+        when(processConfiguration.getDataSource()).thenReturn(source);
+        when(processConfiguration.getDatabaseSchema()).thenReturn("tianji_process");
+        when(cmmn.getCmmnEngineConfiguration()).thenReturn(cmmnConfiguration);
+        when(dmn.getDmnEngineConfiguration()).thenReturn(decisionConfiguration);
+        try (var provenance = mockConstruction(CaseStartProvenanceStore.class);
+             var readers = mockConstruction(FlowableCaseQueryService.class)) {
+            runner.withPropertyValues("stellar.tianji.process.api.enabled=true",
+                            "stellar.tianji.process.api.case-read-enabled=true")
+                    .withBean(PermissionExecutionGuard.class, () -> mock(PermissionExecutionGuard.class))
+                    .withBean(IdpBearerAuthenticationFilter.class, () -> mock(IdpBearerAuthenticationFilter.class))
+                    .withBean(Rbac3BearerAuthenticationFilter.class, () -> mock(Rbac3BearerAuthenticationFilter.class))
+                    .withBean(ProcessEngine.class, () -> process)
+                    .withBean(CmmnEngine.class, () -> cmmn)
+                    .withBean(DmnEngine.class, () -> dmn)
+                    .withBean(ProcessReleaseService.class, () -> mock(ProcessReleaseService.class))
+                    .withBean(ProcessExecutionService.class, () -> mock(ProcessExecutionService.class))
+                    .withBean(ProcessDecisionService.class, () -> mock(ProcessDecisionService.class))
+                    .withBean(ProcessApiSchemaVerifier.class, () -> mock(ProcessApiSchemaVerifier.class))
+                    .run(context -> {
+                        assertThat(context).hasNotFailed();
+                        assertThat(context).hasSingleBean(CaseQueryController.class);
+                        assertThat(context).hasSingleBean(FlowableCaseQueryService.class);
+                        assertThat(context).doesNotHaveBean(CaseController.class);
+                        assertThat(context).doesNotHaveBean(top.egon.cola.platform.tianji.process.server.execution.FlowableCaseService.class);
+                        assertThat(context).doesNotHaveBean(top.egon.cola.platform.tianji.process.server.execution.CasePlanItemReceiptStore.class);
+                        assertThat(context).doesNotHaveBean("caseCompletionPoller");
+                        assertThat(context).doesNotHaveBean("caseCompletionInbox");
+                        assertThat(context).doesNotHaveBean("caseSourceRegistry");
+                        assertThat(provenance.constructed()).hasSize(1);
+                        verify(provenance.constructed().getFirst()).verifyReadStorage();
+                        assertThat(readers.constructed()).hasSize(1);
+                        var mappings = context.getBean(org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping.class);
+                        var routes = mappings.getHandlerMethods().keySet().stream()
+                                .flatMap(mapping -> mapping.getPatternValues().stream())
+                                .filter(path -> path.startsWith("/api/tianji/v1/cases/")).toList();
+                        assertThat(routes).containsExactly("/api/tianji/v1/cases/get");
+                        var filter = context.getBean(org.springframework.security.web.SecurityFilterChain.class).getFilters().stream()
+                                .filter(org.springframework.security.web.access.intercept.AuthorizationFilter.class::isInstance)
+                                .map(org.springframework.security.web.access.intercept.AuthorizationFilter.class::cast)
+                                .findFirst().orElseThrow();
+                        var auth = new org.springframework.security.authentication.TestingAuthenticationToken("query", "credential", "ROLE_USER");
+                        var authorization = filter.getAuthorizationManager();
+                        assertThat(authorization.authorize(() -> auth,
+                                new MockHttpServletRequest("POST", "/api/tianji/v1/cases/get")).isGranted()).isTrue();
+                        for (var path : java.util.List.of("/api/tianji/v1/cases/start", "/api/tianji/v1/cases/act-plan-item")) {
+                            assertThat(authorization.authorize(() -> auth, new MockHttpServletRequest("POST", path)).isGranted()).isFalse();
+                        }
+                        assertThat(authorization.authorize(() -> auth,
+                                new MockHttpServletRequest("GET", "/api/tianji/v1/cases/get")).isGranted()).isFalse();
+                    });
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void enabled_case_assembly_keeps_reads_and_tasks_when_new_starts_are_off_and_shares_provenance(boolean queryFlag) {
         var source = mock(DataSource.class); var manager = new DataSourceTransactionManager(source);
         var process = mock(ProcessEngine.class); var processConfiguration = mock(SpringProcessEngineConfiguration.class);
         var cmmn = mock(org.flowable.cmmn.engine.CmmnEngine.class); var caseConfiguration = mock(org.flowable.cmmn.spring.SpringCmmnEngineConfiguration.class);
@@ -477,6 +553,7 @@ class ProcessApiConfigurationTest {
              var tasks = mockConstruction(FlowableHumanTaskService.class, (value, construction) -> taskArguments.add(construction.arguments()));
              var releases = mockConstruction(ProcessReleaseService.class, (value, construction) -> releaseArguments.add(construction.arguments()))) {
             runner.withPropertyValues("stellar.tianji.process.api.enabled=true", "stellar.tianji.process.cases.enabled=true", "stellar.tianji.process.cases.new-starts-enabled=false",
+                            "stellar.tianji.process.api.case-read-enabled=" + queryFlag,
                             "stellar.tianji.process.human-tasks.enabled=true", "stellar.tianji.process.approval-verification.enabled=true")
                     .withBean(PermissionExecutionGuard.class, () -> mock(PermissionExecutionGuard.class))
                     .withBean(IdpBearerAuthenticationFilter.class, () -> mock(IdpBearerAuthenticationFilter.class))
@@ -488,7 +565,9 @@ class ProcessApiConfigurationTest {
                     .withBean(ApprovalVerificationService.class, () -> mock(ApprovalVerificationService.class))
                     .run(context -> {
                         assertThat(context).hasNotFailed();
-                        assertThat(context).hasSingleBean(top.egon.cola.platform.tianji.process.server.api.CaseController.class);
+                        assertThat(context).hasSingleBean(CaseController.class);
+                        assertThat(context).hasSingleBean(CaseQueryController.class);
+                        assertThat(context).doesNotHaveBean(FlowableCaseQueryService.class);
                         assertThat(context).hasSingleBean(top.egon.cola.platform.tianji.process.server.api.CaseRequestBodyAdvice.class);
                         assertThat(context).hasSingleBean(top.egon.cola.platform.tianji.process.server.security.TianjiCaseAccess.class);
                         assertThat(context).hasSingleBean(top.egon.cola.platform.tianji.process.server.execution.FlowableCaseService.class);
@@ -626,7 +705,7 @@ class ProcessApiConfigurationTest {
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
     @EnableWebSecurity
-    @Import({ProcessSecurityConfiguration.class, top.egon.cola.platform.tianji.process.server.api.ProcessControlController.class, ProcessController.class, WorkerController.class, AgentResultInboxController.class, HumanTaskController.class, HumanTaskRequestBodyAdvice.class, ApprovalVerificationController.class, top.egon.cola.platform.tianji.process.server.api.CaseController.class, top.egon.cola.platform.tianji.process.server.api.CaseRequestBodyAdvice.class})
+    @Import({ProcessSecurityConfiguration.class, top.egon.cola.platform.tianji.process.server.api.ProcessControlController.class, ProcessController.class, WorkerController.class, AgentResultInboxController.class, HumanTaskController.class, HumanTaskRequestBodyAdvice.class, ApprovalVerificationController.class, CaseController.class, CaseQueryController.class, top.egon.cola.platform.tianji.process.server.api.CaseRequestBodyAdvice.class})
     static class TestWeb { }
     private static ApprovalConsumerRegistry.Registration approvalBinding() { return new ApprovalConsumerRegistry.Registration(ProcessActor.verified(20, ProcessActor.SubjectType.SERVICE, "consumer", "https://idp.example/20"),
             "approval.v1", "release", "approval", "a".repeat(64), "review", java.util.Set.of("50"), java.time.Duration.ofMinutes(1), java.util.Set.of(ApprovalRequesterTypeEnum.USER)); }

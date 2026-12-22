@@ -126,6 +126,26 @@ class CaseStorageConfigurationTest {
         verifyNoInteractions(fixture.provider);
     }
 
+    @Test void embedded_case_requires_a_matching_host_with_schema_updates_disabled() throws Exception {
+        var fixture = new FactoryFixture();
+        fixture.configure(new org.springframework.mock.env.MockEnvironment().withProperty("stellar.tianji.process.cases.enabled", "true"));
+        var engine = fixture.engine;
+        var process = mock(org.flowable.spring.SpringProcessEngineConfiguration.class);
+        when(engine.getDatabaseSchemaUpdate()).thenReturn(null);
+        when(engine.getEngineConfigurations()).thenReturn(Map.of(
+                org.flowable.common.engine.impl.interceptor.EngineConfigurationConstants.KEY_PROCESS_ENGINE_CONFIG, process,
+                org.flowable.common.engine.impl.interceptor.EngineConfigurationConstants.KEY_CMMN_ENGINE_CONFIG, engine));
+        when(process.getTransactionManager()).thenReturn(fixture.manager);
+        when(process.getDatabaseSchemaUpdate()).thenReturn("false");
+        fixture.installer.get().configure(engine);
+        when(process.getDatabaseSchemaUpdate()).thenReturn("true");
+        assertThrows(IllegalStateException.class,
+                () -> top.egon.cola.platform.tianji.process.server.task.PinnedCaseActivityBehaviorFactory.requireConfigured(engine));
+        when(engine.getEngineConfigurations()).thenReturn(Map.of());
+        assertThrows(IllegalStateException.class,
+                () -> top.egon.cola.platform.tianji.process.server.task.PinnedCaseActivityBehaviorFactory.requireConfigured(engine));
+    }
+
     @Test void case_factory_installation_refuses_an_unknown_factory_or_a_different_parser_pointer() throws Exception {
         for (boolean custom : List.of(false, true)) {
             var fixture = new FactoryFixture();

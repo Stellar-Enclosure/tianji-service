@@ -50,7 +50,7 @@ class CaseControllerTest {
     private final JsonMapper json = JsonMapper.builder().build();
     private final FlowableCaseService cases = mock(FlowableCaseService.class);
     private final TianjiCaseAccess access = mock(TianjiCaseAccess.class);
-    private final org.springframework.test.web.servlet.MockMvc mvc = MockMvcBuilders.standaloneSetup(new CaseController(cases, access))
+    private final org.springframework.test.web.servlet.MockMvc mvc = MockMvcBuilders.standaloneSetup(new CaseController(cases, access), new CaseQueryController(cases, access))
             .setControllerAdvice(new CaseRequestBodyAdvice(), new ProcessApiErrors()).build();
 
     @Test void three_operations_dispatch_the_exact_current_context_and_return_the_frozen_noncacheable_shapes() throws Exception {
@@ -120,7 +120,8 @@ class CaseControllerTest {
         mvc.perform(post(PATH + "/get").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(new CaseInstanceQuery("case-one"))))
                 .andExpect(status().isForbidden()); verifyNoInteractions(cases);
         for (var spec : List.of(Map.entry("start", StartCaseCommand.class), Map.entry("get", CaseInstanceQuery.class), Map.entry("actOnPlanItem", ActOnPlanItemCommand.class))) {
-            var method=CaseController.class.getMethod(spec.getKey(),spec.getValue()); var resource=method.getAnnotation(PermissionResource.class); assertNotNull(resource);
+            var controller = spec.getKey().equals("get") ? CaseQueryController.class : CaseController.class;
+            var method=controller.getMethod(spec.getKey(),spec.getValue()); var resource=method.getAnnotation(PermissionResource.class); assertNotNull(resource);
             assertArrayEquals(spec.getKey().equals("actOnPlanItem") ? new PermissionManifest.PrincipalType[]{PermissionManifest.PrincipalType.USER}
                     : new PermissionManifest.PrincipalType[]{PermissionManifest.PrincipalType.USER,PermissionManifest.PrincipalType.SERVICE},resource.allowedPrincipals());
             var suffix=spec.getKey().equals("actOnPlanItem")?"actPlanItem":spec.getKey();
@@ -128,6 +129,17 @@ class CaseControllerTest {
             assertArrayEquals(new String[]{"tianji:case:"+(suffix.equals("get")?"read":suffix.equals("actPlanItem")?"act":"start")},resource.oauthScopes());
             assertArrayEquals(new String[]{suffix.equals("get")?"TIANJI_CASE_READ":suffix.equals("actPlanItem")?"TIANJI_CASE_PLAN_ITEM_ACT":"TIANJI_CASE_START"},method.getAnnotation(RequiresPermissions.class).codes());
         }
+    }
+
+    @Test void case_read_not_found_and_dependency_errors_retain_the_case_contract() throws Exception {
+        when(access.require(anyString())).thenReturn(context("tianji.api.process.case.get"));
+        String query = json.writeValueAsString(new CaseInstanceQuery("case-one"));
+        when(cases.get(any(), any())).thenThrow(new ProcessResourceNotFoundException())
+                .thenThrow(new IllegalStateException("private dependency"));
+        mvc.perform(post(PATH + "/get").contentType(MediaType.APPLICATION_JSON).content(query))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TIANJI_RESOURCE_NOT_FOUND"));
+        mvc.perform(post(PATH + "/get").contentType(MediaType.APPLICATION_JSON).content(query))
+                .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.code").value("TIANJI_DEPENDENCY_UNAVAILABLE"));
     }
 
     @Test void provider_operations_and_exact_shapes_are_the_packaged_contract_authority() throws Exception {

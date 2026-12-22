@@ -64,6 +64,7 @@ stellar:
       api:
         enabled: ${STELLAR_TIANJI_PROCESS_API_ENABLED:true}
         start-receipt-read-enabled: false
+        case-read-enabled: false
 
 tianquan:
   auth:

@@ -1,6 +1,6 @@
 package top.egon.cola.platform.tianji.process.server.api;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.core.MethodParameter;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpInputMessage;
@@ -26,8 +26,9 @@ import java.util.Map;
 import java.util.Set;
 
 /** Strict Case input policy is isolated from existing Process and HumanTask request behavior. */
-@ControllerAdvice(assignableTypes = CaseController.class)
-@ConditionalOnProperty(prefix = "stellar.tianji.process", name = {"api.enabled", "cases.enabled"}, havingValue = "true")
+@ControllerAdvice(assignableTypes = {CaseController.class, CaseQueryController.class})
+@ConditionalOnExpression("${stellar.tianji.process.api.enabled:false} && "
+        + "(${stellar.tianji.process.cases.enabled:false} || ${stellar.tianji.process.api.case-read-enabled:false})")
 public final class CaseRequestBodyAdvice extends RequestBodyAdviceAdapter {
     static final int MAX_BYTES = 64 * 1024;
     static final class TooLarge extends RuntimeException { }

@@ -417,6 +417,12 @@ Session-backed run starts use `POST /api/tianji/v1/agent-runs/with-session`, who
 
 ## Process Server storage baseline
 
+For a monitoring-only Process API, set `stellar.tianji.process.api.enabled=true` and
+`stellar.tianji.process.api.case-read-enabled=true` while keeping `stellar.tianji.process.cases.enabled=false`.
+This enables `POST /api/tianji/v1/cases/get` with the existing Case permission, tenant, data scope and owner or operator checks.
+It returns no plan-item actions and leaves Case starts, mutations and completion polling disabled.
+Full Case execution continues to include reads. A missing or hidden record returns `404 TIANJI_RESOURCE_NOT_FOUND`.
+
 The Process Server owns a separate PostgreSQL database/schema and shares one local `DataSource` and transaction manager between its Flowable engines and JDBC Outbox. Its default schema is `tianji_process`; configure the JDBC connection's search path to select that same schema. Startup rejects a different schema, transaction manager or data source, disabled Outbox validation, automatic Flowable schema changes, Spring SQL initialization and automatic Flyway migration. The process API is disabled by default, and a servlet host without it only exposes health. The Flowable IDM and Event Registry engines, automatic definition deployment, asynchronous job executors and Outbox polling are disabled by default. No Outbox delivery channel is configured yet. Disabling polling does not suppress the component's immediate post-commit wake-up; configure and verify a delivery channel before enqueuing production messages.
 
 Before deployment, an operator must provision a dedicated schema with Flowable 8.0.0's official PostgreSQL schema/upgrade artifacts and the Outbox starter's unchanged `db/transactional-outbox/postgresql/V1__create_transactional_outbox_schema.sql`, using separate controlled migration histories and a schema owner. Configure a runtime role without schema creation privileges; the application never initializes or upgrades those tables, but does not create or manage database roles. This repository does not yet provide a production schema-provisioning command; the integration test initializes only its isolated empty database. The Process Server must not use the Agent-owned schema or tables; a separate logical database is preferred. Outbox messages require a tenant-scoped idempotency key and a trusted tenant in the event; delivery remains at least once.

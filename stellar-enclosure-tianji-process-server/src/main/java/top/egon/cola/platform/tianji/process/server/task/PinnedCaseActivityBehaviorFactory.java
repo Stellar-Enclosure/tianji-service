@@ -7,6 +7,8 @@ import org.flowable.cmmn.model.HumanTask;
 import org.flowable.cmmn.model.PlanItem;
 import org.flowable.cmmn.spring.SpringCmmnEngineConfiguration;
 import org.flowable.common.engine.impl.history.HistoryLevel;
+import org.flowable.common.engine.impl.interceptor.EngineConfigurationConstants;
+import org.flowable.spring.SpringProcessEngineConfiguration;
 import top.egon.cola.platform.tianji.process.server.execution.FlowableCaseService;
 
 import java.util.Objects;
@@ -29,9 +31,20 @@ public final class PinnedCaseActivityBehaviorFactory extends DefaultCmmnActivity
                 || !(configuration.getCmmnParser() instanceof CmmnParserImpl parser) || parser.getActivityBehaviorFactory() != factory
                 || configuration.getExpressionManager() == null || configuration.getClassDelegateFactory() == null
                 || factory.expressionManager != configuration.getExpressionManager() || factory.classDelegateFactory != configuration.getClassDelegateFactory()
-                || configuration.getBeans() == null || !configuration.getBeans().isEmpty() || !"false".equals(configuration.getDatabaseSchemaUpdate())
+                || configuration.getBeans() == null || !configuration.getBeans().isEmpty() || !schemaUpdatesDisabled(configuration)
                 || configuration.getHistoryLevel() == null || !configuration.getHistoryLevel().isAtLeast(HistoryLevel.AUDIT) || configuration.isAsyncHistoryEnabled()
                 || configuration.getCmmnRuntimeService() == null || configuration.getCmmnHistoryService() == null || configuration.getCmmnTaskService() == null
                 || configuration.getCreateHumanTaskInterceptor() != null) throw new IllegalStateException("Governed CMMN execution is not configured");
+    }
+
+    private static boolean schemaUpdatesDisabled(SpringCmmnEngineConfiguration configuration) {
+        String update = configuration.getDatabaseSchemaUpdate();
+        if (update != null) return "false".equals(update);
+        // Flowable's AbstractEngineConfigurator.initSchemaManager delegates embedded schema management to BPMN.
+        var engines = configuration.getEngineConfigurations();
+        return engines != null && engines.get(EngineConfigurationConstants.KEY_CMMN_ENGINE_CONFIG) == configuration
+                && engines.get(EngineConfigurationConstants.KEY_PROCESS_ENGINE_CONFIG) instanceof SpringProcessEngineConfiguration process
+                && process.getTransactionManager() == configuration.getTransactionManager()
+                && "false".equals(process.getDatabaseSchemaUpdate());
     }
 }

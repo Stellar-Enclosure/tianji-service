@@ -84,7 +84,8 @@ public class ProcessStorageConfiguration {
                 throw new IllegalStateException("Process cancellation requires an enabled servlet Process API");
             }
             boolean cases = environment.getProperty("stellar.tianji.process.cases.enabled", Boolean.class, false);
-            if (cases && (!environment.getProperty("stellar.tianji.process.api.enabled", Boolean.class, false) || !(context instanceof WebApplicationContext))) {
+            boolean caseRead = environment.getProperty("stellar.tianji.process.api.case-read-enabled", Boolean.class, false);
+            if ((cases || caseRead) && (!environment.getProperty("stellar.tianji.process.api.enabled", Boolean.class, false) || !(context instanceof WebApplicationContext))) {
                 throw new IllegalStateException("Case API requires an enabled servlet Process API");
             }
             if (environment.getProperty("stellar.tianji.process.cases.new-starts-enabled", Boolean.class, false)

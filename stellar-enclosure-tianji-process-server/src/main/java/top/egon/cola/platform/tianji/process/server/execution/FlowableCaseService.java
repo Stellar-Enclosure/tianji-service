@@ -15,7 +15,6 @@ import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy;
-import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import top.egon.cola.platform.tianji.contract.orchestration.ActOnPlanItemCommand;
@@ -45,7 +44,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /** Direct Case commands own a bounded transaction; native callbacks only use the explicitly participating policy reader. */
-public final class FlowableCaseService {
+public final class FlowableCaseService implements CaseQueryService {
     private static final String PREFIX = "tianji.api.process.case.";
     private final SpringCmmnEngineConfiguration engine;
     private final SpringProcessEngineConfiguration process;
@@ -61,7 +60,7 @@ public final class FlowableCaseService {
     private final ProcessCommandReceiptStore commands;
     private final CaseNativeAccess nativeAccess;
     private final JdbcTemplate jdbc;
-    private final TransactionTemplate read;
+    private final FlowableCaseQueryService queries;
     private final TransactionTemplate write;
     private final boolean newStartsEnabled;
 
@@ -87,7 +86,7 @@ public final class FlowableCaseService {
         PinnedCaseActivityBehaviorFactory.requireConfigured(cmmn);
         runtime = Objects.requireNonNull(cmmn.getCmmnRuntimeService(), "runtime"); releases = new ProcessReleaseService(process, cmmn, dmn, validator); models = new VerifiedProcessModels(process, cmmn, dmn, validator);
         jdbc = new JdbcTemplate(source); jdbc.setQueryTimeout(5); commands = new ProcessCommandReceiptStore(jdbc, schema); nativeAccess = new CaseNativeAccess(source, cmmn);
-        read = new TransactionTemplate(manager); read.setReadOnly(true); read.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ); read.setTimeout(10);
+        queries = new FlowableCaseQueryService(manager, provenance, releases, models, nativeAccess, true);
         write = new TransactionTemplate(manager); write.setTimeout(10); this.newStartsEnabled = newStartsEnabled;
         this.process = process; sourceRegistry = registry; caseInbox = inbox; this.completionReady = Objects.requireNonNull(completionReady,"completionReady");
         if ((registry == null) != (inbox == null)) throw invalidConfiguration();
@@ -212,13 +211,9 @@ public final class FlowableCaseService {
         } catch (FlowableOptimisticLockingException | FlowableObjectNotFoundException | ConcurrencyFailureException race) { throw new ProcessConflictException(); }
     }
 
+    @Override
     public CaseInstanceDTO get(CaseContext context, CaseInstanceQuery query) {
-        context.requireResource(PREFIX + "get"); Objects.requireNonNull(query, "query"); ownTransaction();
-        return Objects.requireNonNull(read.execute(status -> {
-            nativeAccess.current(context); var origin = provenance.find(context.actor().tenantId(), query.caseInstanceId()).orElseThrow(ProcessResourceNotFoundException::new);
-            var model = model(origin); CaseSnapshot.requireRead(context, origin, model);
-            var result = new CaseSnapshot(origin, model, nativeAccess.observe(origin)).projection(context); nativeAccess.current(context); return result;
-        }));
+        return queries.get(context, query);
     }
 
     public CaseOperationResult actOnPlanItem(CaseContext context, ActOnPlanItemCommand command) {
@@ -280,9 +275,7 @@ public final class FlowableCaseService {
         return model;
     }
     private ValidatedCaseModel model(CaseStartProvenanceStore.Entry origin) {
-        var seed = origin.seed(); Definition binding = releases.get(seed.owner(), seed.releaseKey()).definitions().stream().filter(value -> value.type() == Type.CMMN && value.definitionKey().equals(seed.caseDefinitionKey())).findFirst().orElseThrow(FlowableCaseService::unavailable);
-        if (!binding.engineDefinitionId().equals(seed.caseEngineDefinitionId()) || !binding.modelSha256().equals(seed.caseModelSha256())) throw unavailable();
-        var model = models.caseModel(seed.owner().tenantId(), binding); if (model == null) throw unavailable(); return model;
+        return queries.model(origin);
     }
     private void commandLock(CaseContext context, ProcessCommandReceiptStore.Kind kind, String commandId) {
         nativeAccess.current(context);

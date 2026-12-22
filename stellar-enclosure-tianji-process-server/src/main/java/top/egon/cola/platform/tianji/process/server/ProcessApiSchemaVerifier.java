@@ -415,7 +415,7 @@ public final class ProcessApiSchemaVerifier {
             verifyCaseKeys(CANCEL_RECEIPT, audit.keys());
             verifyCaseIndexes(CANCEL_RECEIPT, audit.indexes());
             verifyCaseRole(CANCEL_RECEIPT, false, true);
-            verifyCancellationProvenanceRead(later.size() >= 10);
+            verifyCaseProvenanceRead(later.size() >= 10);
             verifyCaseRole(DISPATCH, true, false);
             verifyCaseIndexes(DISPATCH, Map.of("tianji_agent_dispatch_scope_open_idx",
                     new CaseIndex(List.of("tenant_id", "scope_type", "scope_id", "occurrence_id"), false, false,
@@ -425,7 +425,21 @@ public final class ProcessApiSchemaVerifier {
         }
     }
 
-    private void verifyCancellationProvenanceRead(boolean dataScopeInstalled) {
+    /** Case queries verify the immutable provenance and release bindings without requiring write privileges. */
+    public void verifyCaseRead() {
+        jdbc.setQueryTimeout(5);
+        verify();
+        try {
+            var later = laterMigrations();
+            if (!Boolean.TRUE.equals(jdbc.queryForObject("SELECT NOT pg_is_in_recovery() AND current_setting('server_encoding')='UTF8' AND current_setting('session_replication_role')='origin'", Boolean.class))
+                    || later.isEmpty()) throw invalid();
+            verifyCaseProvenanceRead(later.size() >= 10);
+        } catch (DataAccessException failure) {
+            throw new IllegalStateException("Case query storage schema verification failed", failure);
+        }
+    }
+
+    private void verifyCaseProvenanceRead(boolean dataScopeInstalled) {
         String migration = caseMigration(), table = "tianji_case_start_provenance";
         var provenance = caseContracts(migration).get(table);
         verifyCaseColumns(table, provenance.columns(), false, dataScopeInstalled);

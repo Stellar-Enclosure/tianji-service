@@ -389,8 +389,8 @@ class AutomationVersionIsolationIT {
         owner.execute("CREATE SCHEMA " + SCHEMA);
         var flyway = TianjiSqlMigrationRunner.configure().dataSource(ownerSource).schemas(SCHEMA).defaultSchema(SCHEMA)
                 .table("tianji_process_schema_history").createSchemas(false).baselineOnMigrate(false)
-                .locations("classpath:db/tianji-process").target("14").cleanDisabled(true).load();
-        assertEquals(14, flyway.migrate().migrationsExecuted);
+                .locations("classpath:db/tianji-process").target("17").cleanDisabled(true).load();
+        assertEquals(17, flyway.migrate().migrationsExecuted);
         flyway.validate();
         String scoped = url + "?currentSchema=" + SCHEMA;
         try (var installing = context(scoped, System.getProperty("user.name"), true)) {

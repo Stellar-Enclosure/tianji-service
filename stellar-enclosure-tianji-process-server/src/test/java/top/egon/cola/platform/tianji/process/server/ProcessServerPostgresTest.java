@@ -2200,8 +2200,8 @@ class ProcessServerPostgresTest {
             assertNotNull(nativeSchema.getBean(RepositoryService.class)); assertNotNull(nativeSchema.getBean(CmmnRepositoryService.class)); assertNotNull(nativeSchema.getBean(DmnRepositoryService.class));
         }
         var platform = TianjiSqlMigrationRunner.configure().dataSource(source).schemas(SCHEMA).defaultSchema(SCHEMA).table("tianji_process_schema_history")
-                .baselineVersion("0").locations("classpath:db/tianji-process").target("8").cleanDisabled(true).load();
-        platform.baseline(); assertEquals(8, platform.migrate().migrationsExecuted); platform.validate();
+                .locations("classpath:db/tianji-process").target("17").cleanDisabled(true).load();
+        assertEquals(17, platform.migrate().migrationsExecuted); platform.validate();
         String runtime = explicitRuntimeRole(jdbc);
         jdbc.execute("GRANT USAGE ON SCHEMA tianji_process TO \"" + runtime + "\"");
         jdbc.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA tianji_process TO \"" + runtime + "\"");

@@ -31,6 +31,7 @@ import top.egon.cola.platform.tianji.contract.orchestration.automation.taxonomy.
 import top.egon.cola.platform.tianji.process.server.api.AgentResultInboxController;
 import top.egon.cola.platform.tianji.process.server.api.ApprovalVerificationController;
 import top.egon.cola.platform.tianji.process.server.api.CaseController;
+import top.egon.cola.platform.tianji.process.server.api.CaseQueryController;
 import top.egon.cola.platform.tianji.process.server.api.ProcessActivationController;
 import top.egon.cola.platform.tianji.process.server.api.ProcessApiErrors;
 import top.egon.cola.platform.tianji.process.server.api.ProcessAutomationController;
@@ -410,6 +411,7 @@ class TianjiProcessDataScopeIntegrationTest {
         assertNotNull(ProcessStartReceiptController.class.getAnnotation(TianquanDataScope.class));
         assertNotNull(ProcessWorkerRecoveryController.class.getAnnotation(TianquanDataScope.class));
         assertNotNull(CaseController.class.getAnnotation(TianquanDataScope.class));
+        assertNotNull(CaseQueryController.class.getAnnotation(TianquanDataScope.class));
         assertNotNull(ProcessAutomationController.class.getMethod("publishAutomationRelease",
                 top.egon.cola.platform.tianji.contract.orchestration.automation.draft.PublishProcessDraftCommand.class,
                 jakarta.servlet.http.HttpServletRequest.class).getAnnotation(TianquanDataScope.class));

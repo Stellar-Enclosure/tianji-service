@@ -12,6 +12,8 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import top.egon.cola.platform.tianji.contract.orchestration.*;
 import top.egon.cola.platform.tianji.process.server.error.ProcessConflictException;
+import top.egon.cola.platform.tianji.process.server.error.ProcessResourceNotFoundException;
+import top.egon.cola.platform.tianji.process.server.identity.ProcessActor;
 import top.egon.cola.platform.tianji.process.server.identity.CaseContext;
 import top.egon.cola.platform.tianji.process.server.release.*;
 import top.egon.cola.platform.tianji.process.server.task.PinnedCaseActivityBehaviorFactory;
@@ -60,6 +62,31 @@ class FlowableCaseServiceTest {
             assertNotNull(dto);assertEquals(CaseInstanceStatusEnum.COMPLETED,dto.status());verify(f.provenance).find(20,"case-1");
         }
     }
+    @Test void query_only_reader_uses_provenance_and_rejects_missing_or_inaccessible_cases_without_advertising_writes() throws Exception {
+        try (var f = new Fixture(false)) {
+            var reader = new FlowableCaseQueryService(f.process, f.cmmn, f.dmn, new ProcessModelValidator(), f.provenance);
+            when(f.nativeAccess.get().observe(any())).thenReturn(CaseSnapshotTest.observation("active", null,
+                    List.of(CaseSnapshotTest.item("primary", "enabled", 1, false))));
+            var query = new CaseInstanceQuery("case-1");
+            var result = reader.get(CaseSnapshotTest.context(CaseSnapshotTest.OPERATOR, Set.of("7")), query);
+            assertEquals("case-1", result.caseInstanceId());
+            assertEquals(List.of(), result.planItems().getFirst().availableActions());
+            assertNotNull(reader.get(CaseSnapshotTest.context(CaseSnapshotTest.OWNER, Set.of()), query));
+            assertThrows(ProcessResourceNotFoundException.class,
+                    () -> reader.get(CaseSnapshotTest.context(CaseSnapshotTest.OPERATOR, Set.of()), query));
+            var foreign = ProcessActor.verified(21, ProcessActor.SubjectType.USER, "owner", "https://idp.example/21");
+            assertThrows(ProcessResourceNotFoundException.class,
+                    () -> reader.get(CaseSnapshotTest.context(foreign, Set.of("7")), query));
+            assertThrows(ProcessResourceNotFoundException.class,
+                    () -> reader.get(CaseSnapshotTest.context(CaseSnapshotTest.OWNER, Set.of()), new CaseInstanceQuery("missing")));
+            verify(f.provenance).find(21, "case-1");
+            verify(f.provenance, never()).insert(any());
+            verify(f.runtime, never()).createCaseInstanceBuilder();
+            verify(f.builder, never()).start();
+            verify(f.nativeAccess.get(), times(2)).observe(any());
+        }
+    }
+
     @Test void mutations_take_command_then_shared_scope_before_native_fence_and_replay_the_stored_twelve_fields() throws Exception {
         try(var f=new Fixture(true)){
             var item=CaseSnapshotTest.item("primary","enabled",1,false);var after=CaseSnapshotTest.item("primary","active",2,false);

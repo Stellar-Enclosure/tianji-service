@@ -468,8 +468,12 @@ public class TianjiProcessTianquanSessionBridgeFilter extends OncePerRequestFilt
     private record RegistryMetadata(
             List<CatalogScope> expectedScopes,
             RuntimePolicyBinding policyBinding,
-            Set<String> resourceCodes
+            Map<String, ?> resourceDefinitions
     ) {
+        Set<String> resourceCodes() {
+            return Set.copyOf(resourceDefinitions.keySet());
+        }
+
         CatalogScope resolveScope(String tenantId) {
             if (!expectedScopes.isEmpty()) {
                 for (CatalogScope scope : expectedScopes) {
@@ -496,13 +500,17 @@ public class TianjiProcessTianquanSessionBridgeFilter extends OncePerRequestFilt
                 return new RegistryMetadata(
                         List.of(),
                         new RuntimePolicyBinding("tianji-process-java", "1", fallback, fallback, fallback),
-                        Set.of());
+                        Map.of());
             }
             try {
                 PermissionManifest manifest = (PermissionManifest) readField(registry, "manifest");
                 ManifestDigests digests = (ManifestDigests) readField(registry, "digests");
                 String artifactDigest = (String) readField(registry, "artifactDigest");
-                Map<String, ?> resources = (Map<String, ?>) readField(registry, "resources");
+                // The Starter populates runtimeResources from registered MVC handlers after singleton initialization.
+                // Keep that live catalog for manifest-less mode and snapshot its keys for each request.
+                // A compiled manifest, when present, remains the exclusive resource catalog.
+                boolean manifestLoaded = registry.isManifestLoaded();
+                Map<String, ?> resources = (Map<String, ?>) readField(registry, manifestLoaded ? "resources" : "runtimeResources");
                 List<CatalogScope> scopes = (List<CatalogScope>) readField(registry, "expectedScopes");
                 String safeArtifactDigest = artifactDigest != null && artifactDigest.matches("[0-9a-f]{64}")
                         ? artifactDigest
@@ -520,18 +528,18 @@ public class TianjiProcessTianquanSessionBridgeFilter extends OncePerRequestFilt
                                 safeArtifactDigest,
                                 safeArtifactDigest,
                                 safeArtifactDigest);
-                Set<String> keys = resources == null ? Set.of() : Set.copyOf(resources.keySet());
+                Map<String, ?> definitions = resources == null ? Map.of() : resources;
                 List<CatalogScope> safeScopes = scopes == null ? List.of() : List.copyOf(scopes);
-                log.info("Initialized Tianji Process Tianquan session bridge metadata: scopes={}, resources={}",
-                        safeScopes.size(), keys.size());
-                return new RegistryMetadata(safeScopes, binding, keys);
+                log.info("Initialized Tianji Process Tianquan session bridge metadata: scopes={}, manifestLoaded={}, resources={}",
+                        safeScopes.size(), manifestLoaded, definitions.size());
+                return new RegistryMetadata(safeScopes, binding, definitions);
             } catch (Exception ex) {
                 log.warn("Failed to extract PermissionPolicyRegistry metadata for Tianji Process Tianquan session bridge: {}", ex.getMessage());
                 String fallback = "0".repeat(64);
                 return new RegistryMetadata(
                         List.of(),
                         new RuntimePolicyBinding("tianji-process-java", "1", fallback, fallback, fallback),
-                        Set.of());
+                        Map.of());
             }
         }
 

@@ -47,6 +47,22 @@ class CaseStartProvenanceStoreTest {
         }
     }
 
+    @Test void query_storage_verifies_only_case_reads_and_disallows_mutations_and_case_scope_locks() throws Exception {
+        try (var fixture = new Fixture()) {
+            fixture.row = row(direct());
+            var store = fixture.store(false);
+            store.verifyReadStorage();
+            verify(fixture.verifier.constructed().getFirst()).verifyCaseRead();
+            verify(fixture.verifier.constructed().getFirst(), never()).verifyCase();
+            assertEquals(new Entry(direct(), NOW), fixture.transaction.execute(status -> store.find(20, "case-1").orElseThrow()));
+            assertThrows(IllegalStateException.class, () -> fixture.transaction.execute(status -> store.insert(direct())));
+            assertThrows(IllegalStateException.class, () -> fixture.transaction.executeWithoutResult(
+                    status -> store.lockScope(20, "case-1")));
+            verify(fixture.jdbc.get(), never()).update(anyString(), any(Object[].class));
+            verify(fixture.jdbc.get(), never()).query(contains("pg_advisory_xact_lock"), any(RowCallbackHandler.class), any(Object[].class));
+        }
+    }
+
     @Test void direct_reads_bind_exact_owner_executor_and_release_and_do_not_lock_immutable_rows() throws Exception {
         try (var fixture = new Fixture()) {
             fixture.row = row(direct()); var store = fixture.store(true);

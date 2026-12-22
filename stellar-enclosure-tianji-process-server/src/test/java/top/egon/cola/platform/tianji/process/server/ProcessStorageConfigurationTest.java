@@ -212,10 +212,15 @@ class ProcessStorageConfigurationTest {
         var servlet = mock(WebApplicationContext.class);
         for (var environment : java.util.List.of(
                 new MockEnvironment().withProperty("stellar.tianji.process.cases.enabled", "true"),
+                new MockEnvironment().withProperty("stellar.tianji.process.api.case-read-enabled", "true"),
                 new MockEnvironment().withProperty("stellar.tianji.process.cases.new-starts-enabled", "true").withProperty("stellar.tianji.process.api.enabled", "true").withProperty("stellar.tianji.process.human-tasks.enabled", "true"),
                 new MockEnvironment().withProperty("stellar.tianji.process.cases.enabled", "true").withProperty("stellar.tianji.process.cases.new-starts-enabled", "true").withProperty("stellar.tianji.process.api.enabled", "true"))) {
             assertThrows(IllegalStateException.class, () -> configuration.workerWebBoundaryGuard(environment, servlet).afterSingletonsInstantiated());
         }
+        var queryOnly = new MockEnvironment().withProperty("stellar.tianji.process.api.case-read-enabled", "true")
+                .withProperty("stellar.tianji.process.api.enabled", "true");
+        assertDoesNotThrow(() -> configuration.workerWebBoundaryGuard(queryOnly, servlet).afterSingletonsInstantiated());
+        assertThrows(IllegalStateException.class, () -> configuration.workerWebBoundaryGuard(queryOnly, mock(ApplicationContext.class)).afterSingletonsInstantiated());
         var reads = new MockEnvironment().withProperty("stellar.tianji.process.cases.enabled", "true").withProperty("stellar.tianji.process.api.enabled", "true");
         assertDoesNotThrow(() -> configuration.workerWebBoundaryGuard(reads, servlet).afterSingletonsInstantiated());
         assertThrows(IllegalStateException.class, () -> configuration.workerWebBoundaryGuard(reads, mock(ApplicationContext.class)).afterSingletonsInstantiated());

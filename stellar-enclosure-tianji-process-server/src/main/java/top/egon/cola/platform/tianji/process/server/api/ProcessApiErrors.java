@@ -187,7 +187,8 @@ public final class ProcessApiErrors {
                 log.error("Process admission API request failed: type={}", failure.getClass().getName());
                 return error(HttpStatus.SERVICE_UNAVAILABLE, "TIANJI_DEPENDENCY_UNAVAILABLE");
             }
-            if (CaseController.class.isAssignableFrom(handler.getBeanType())) {
+            if (CaseController.class.isAssignableFrom(handler.getBeanType())
+                    || CaseQueryController.class.isAssignableFrom(handler.getBeanType())) {
                 if (failure instanceof RejectedExecutionException) return error(HttpStatus.TOO_MANY_REQUESTS, "TIANJI_CAPACITY_EXCEEDED");
                 log.error("Case API request failed: type={}", failure.getClass().getName());
                 return error(HttpStatus.SERVICE_UNAVAILABLE, "TIANJI_DEPENDENCY_UNAVAILABLE");

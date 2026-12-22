@@ -5,6 +5,7 @@ import org.flowable.cmmn.spring.SpringCmmnEngineConfiguration;
 import org.flowable.dmn.spring.SpringDmnEngineConfiguration;
 import org.flowable.engine.HistoryService;
 import org.flowable.engine.ManagementService;
+import org.flowable.engine.ProcessEngine;
 import org.flowable.engine.RuntimeService;
 import org.flowable.engine.TaskService;
 import org.flowable.spring.SpringProcessEngineConfiguration;
@@ -43,6 +44,7 @@ import top.egon.cola.platform.tianji.process.server.error.ProcessConflictExcepti
 import top.egon.cola.platform.tianji.process.server.error.ProcessResourceNotFoundException;
 import top.egon.cola.platform.tianji.process.server.execution.CasePlanItemReceiptStore;
 import top.egon.cola.platform.tianji.process.server.execution.CaseStartProvenanceStore;
+import top.egon.cola.platform.tianji.process.server.execution.FlowableCaseQueryService;
 import top.egon.cola.platform.tianji.process.server.execution.FlowableCaseService;
 import top.egon.cola.platform.tianji.process.server.execution.ProcessExecutionService;
 import top.egon.cola.platform.tianji.process.server.identity.CaseContext;
@@ -102,6 +104,17 @@ final class CaseFlowableScenarios {
     private static void lifecycle(NativeCases h, String suffix, boolean terminateSupplement) throws Exception {
         var start = h.startCommand(suffix); var active = h.cases.start(h.context("start", OWNER, Set.of()), start);
         var primary = item(active, "primaryTask"); assertEquals(CasePlanItemStateEnum.ENABLED, primary.state());
+        var manager = (DataSourceTransactionManager) h.process.getTransactionManager();
+        var provenance = new CaseStartProvenanceStore(manager.getDataSource(), SCHEMA);
+        provenance.verifyReadStorage();
+        var reader = new FlowableCaseQueryService(h.process, h.cmmn, h.dmn, new ProcessModelValidator(), provenance);
+        var query = new CaseInstanceQuery(active.caseInstanceId());
+        var view = reader.get(h.context("get", OWNER, ROLES), query);
+        assertEquals(active.caseInstanceId(), view.caseInstanceId());
+        assertEquals(CasePlanItemStateEnum.ENABLED, item(view, "primaryTask").state());
+        assertTrue(view.planItems().stream().allMatch(item -> item.availableActions().isEmpty()));
+        assertThrows(ProcessResourceNotFoundException.class,
+                () -> reader.get(h.context("get", OTHER, Set.of()), query));
         var disabled = h.act(active.caseInstanceId(), primary, "disable-" + suffix, CasePlanItemActionEnum.DISABLE);
         assertEquals(CasePlanItemStateEnum.DISABLED, disabled.resultingState());
         var enabled = h.act(active.caseInstanceId(), h.item(active.caseInstanceId(), "primaryTask"), "enable-" + suffix, CasePlanItemActionEnum.ENABLE);
@@ -131,6 +144,7 @@ final class CaseFlowableScenarios {
                     new ActOnPlanItemCommand("history-is-not-runtime-" + suffix, active.caseInstanceId(), result.planItemInstanceId(), result.resultingVersion(), CasePlanItemActionEnum.START)));
         } else h.completeTask(active.caseInstanceId(), "supplementalTask", "supplement-" + suffix, OWNER, Set.of("8"));
         var finished = h.get(active.caseInstanceId()); assertEquals(CaseInstanceStatusEnum.COMPLETED, finished.status()); assertNotNull(finished.finishedAt());
+        assertEquals(finished, reader.get(h.context("get", OWNER, ROLES), query));
         assertTrue(finished.planItems().stream().allMatch(value -> value.availableActions().isEmpty()));
         assertEquals("completed", h.cmmn.getCmmnHistoryService().createHistoricCaseInstanceQuery().caseInstanceId(active.caseInstanceId()).singleResult().getState());
         assertEquals(1, h.control.queryForObject("SELECT count(*) FROM tianji_process.act_cmmn_hi_mil_inst WHERE case_inst_id_=? AND element_id_='milestone'", Integer.class, active.caseInstanceId()));
@@ -202,7 +216,10 @@ final class CaseFlowableScenarios {
         h.control.execute("CREATE FUNCTION tianji_process.formal_case_message_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.state='APPLIED' THEN RAISE EXCEPTION 'test Message rollback'; END IF; RETURN NEW; END $$");
         h.control.execute("CREATE TRIGGER formal_case_message_failure BEFORE UPDATE ON tianji_process.tianji_case_completion_inbox FOR EACH ROW EXECUTE FUNCTION tianji_process.formal_case_message_failure()");
         try {
-            assertThrows(IllegalStateException.class, () -> h.completions.apply(h.registration, linked.key()));
+            var rollback = assertThrows(org.springframework.jdbc.UncategorizedSQLException.class,
+                    () -> h.completions.apply(h.registration, linked.key()));
+            assertEquals("P0001", rollback.getSQLException().getSQLState());
+            assertTrue(rollback.getSQLException().getMessage().contains("test Message rollback"));
             assertEquals(1, h.process.getRuntimeService().createProcessInstanceQuery().processInstanceId(linked.parentId()).count());
             assertEquals("PENDING", h.inboxState(linked.key()));
             assertTrue(h.control.queryForObject("SELECT failure_count FROM tianji_process.tianji_case_completion_inbox WHERE completion_command_id=?", Integer.class, linked.key()) > 0);
@@ -331,7 +348,13 @@ final class CaseFlowableScenarios {
             return new CaseSourceRegistry(new CaseSourceProperties(true, true, List.of(source), Duration.ofHours(1), Duration.ofSeconds(1), 32, 10), identity.starter(), identity.issuers(), identity::oauth);
         }
         @Bean ProcessModelValidator nativeCaseValidator() { return new ProcessModelValidator(); }
-        @Bean CaseStartProvenanceStore nativeCaseProvenance(SpringProcessEngineConfiguration process) { var manager = (DataSourceTransactionManager) process.getTransactionManager(); var store = new CaseStartProvenanceStore(manager.getDataSource(), SCHEMA); store.verifyStorage(); return store; }
+        @Bean CaseStartProvenanceStore nativeCaseProvenance(ProcessEngine engine) {
+            var process = (SpringProcessEngineConfiguration) engine.getProcessEngineConfiguration();
+            var manager = (DataSourceTransactionManager) process.getTransactionManager();
+            var store = new CaseStartProvenanceStore(manager.getDataSource(), SCHEMA);
+            store.verifyStorage();
+            return store;
+        }
         @Bean CasePlanItemReceiptStore nativeCasePlanReceipts(SpringProcessEngineConfiguration process) { var manager = (DataSourceTransactionManager) process.getTransactionManager(); var store = new CasePlanItemReceiptStore(manager.getDataSource(), SCHEMA); store.verifyStorage(); return store; }
         @Bean CaseCompletionInbox nativeCaseInbox(SpringProcessEngineConfiguration process) { var manager = (DataSourceTransactionManager) process.getTransactionManager(); return new CaseCompletionInbox(manager.getDataSource(), manager, SCHEMA); }
         @Bean FlowableCaseService nativeCaseService(SpringProcessEngineConfiguration process, SpringCmmnEngineConfiguration cmmn, SpringDmnEngineConfiguration dmn,

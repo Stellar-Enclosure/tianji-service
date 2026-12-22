@@ -20,7 +20,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Immutable Case owner/executor facts. Native start and APPLIED command rows must share the caller's local commit. */
 public final class CaseStartProvenanceStore {
@@ -28,7 +27,8 @@ public final class CaseStartProvenanceStore {
     private final String schema;
     private final String table;
     private final JdbcTemplate jdbc;
-    private final AtomicBoolean verified = new AtomicBoolean();
+    private enum StorageReadiness { UNVERIFIED, READ_ONLY, FULL }
+    private volatile StorageReadiness readiness = StorageReadiness.UNVERIFIED;
 
     public CaseStartProvenanceStore(DataSource source, String schema) {
         this.source = Objects.requireNonNull(source, "source");
@@ -38,15 +38,27 @@ public final class CaseStartProvenanceStore {
     }
     public boolean usesDataSource(DataSource candidate) { return source == candidate; }
     public void verifyStorage() {
-        verified.set(false);
+        verifyStorage(StorageReadiness.FULL);
+    }
+
+    public void verifyReadStorage() {
+        verifyStorage(StorageReadiness.READ_ONLY);
+    }
+
+    private void verifyStorage(StorageReadiness target) {
+        readiness = StorageReadiness.UNVERIFIED;
         if (TransactionSynchronizationManager.isActualTransactionActive()) throw unavailable();
         var transaction = new TransactionTemplate(new DataSourceTransactionManager(source)); transaction.setReadOnly(true); transaction.setTimeout(15);
-        transaction.executeWithoutResult(status -> new ProcessApiSchemaVerifier(source, schema).verifyCase());
-        verified.set(true);
+        transaction.executeWithoutResult(status -> {
+            var verifier = new ProcessApiSchemaVerifier(source, schema);
+            if (target == StorageReadiness.FULL) verifier.verifyCase();
+            else verifier.verifyCaseRead();
+        });
+        readiness = target;
     }
 
     public Entry insert(Seed seed) {
-        Objects.requireNonNull(seed, "seed"); requireTransaction();
+        Objects.requireNonNull(seed, "seed"); requireWriteTransaction();
         int inserted = jdbc.update("INSERT INTO " + table + " (tenant_id,case_instance_id,start_kind,business_key,correlation_id,release_key,case_model_type,case_definition_key,case_engine_definition_id,case_model_sha256,owner_type,owner_issuer,owner_subject,owner_start_command_type,owner_start_command_id,owner_start_request_sha256,executor_type,executor_issuer,executor_subject,case_start_command_type,case_start_command_id,case_start_request_sha256,source_id,parent_process_instance_id,source_occurrence_id,source_element_id,parent_model_type,parent_definition_key,parent_engine_definition_id,parent_model_sha256,org_id,dept_id,create_user_id,created_at) VALUES ("
                         + "?,".repeat(33) + "clock_timestamp())",
                 seed.owner().tenantId(), seed.caseInstanceId(), seed.startKind(), seed.businessKey(), seed.correlationId(), seed.releaseKey(), "CMMN", seed.caseDefinitionKey(), seed.caseEngineDefinitionId(), seed.caseModelSha256(),
@@ -100,14 +112,19 @@ public final class CaseStartProvenanceStore {
 
     /** Acquire before any native Case plan-item or CASE HumanTask row fence. A hash collision only serializes unrelated work. */
     public void lockScope(long tenantId, String caseInstanceId) {
-        tenant(tenantId); text(caseInstanceId, 255); requireTransaction();
+        tenant(tenantId); text(caseInstanceId, 255); requireWriteTransaction();
         String hash = ProcessRequestDigest.hash(List.of("TIANJI_CASE_SCOPE_LOCK_V1", Long.toString(tenantId), caseInstanceId), Map.of());
         jdbc.query("SELECT pg_advisory_xact_lock(?)", rs -> { }, ByteBuffer.wrap(HexFormat.of().parseHex(hash)).getLong());
         requireTransaction();
     }
 
+    private void requireWriteTransaction() {
+        if (readiness != StorageReadiness.FULL) throw unavailable();
+        requireTransaction();
+    }
+
     private void requireTransaction() {
-        if (!verified.get() || !TransactionSynchronizationManager.isActualTransactionActive() || !TransactionSynchronizationManager.hasResource(source)
+        if (readiness == StorageReadiness.UNVERIFIED || !TransactionSynchronizationManager.isActualTransactionActive() || !TransactionSynchronizationManager.hasResource(source)
                 || Thread.currentThread().isInterrupted()) throw unavailable();
         if (!Boolean.TRUE.equals(jdbc.queryForObject("SELECT NOT pg_is_in_recovery() AND current_setting('server_encoding')='UTF8' AND current_setting('session_replication_role')='origin'", Boolean.class))) throw unavailable();
     }

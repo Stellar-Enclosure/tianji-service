@@ -14,7 +14,6 @@ import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
 import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianji.contract.orchestration.ActOnPlanItemCommand;
 import top.egon.cola.platform.tianji.contract.orchestration.CaseInstanceDTO;
-import top.egon.cola.platform.tianji.contract.orchestration.CaseInstanceQuery;
 import top.egon.cola.platform.tianji.contract.orchestration.CaseOperationResult;
 import top.egon.cola.platform.tianji.contract.orchestration.StartCaseCommand;
 import top.egon.cola.platform.tianji.process.server.execution.FlowableCaseService;
@@ -54,16 +53,6 @@ public class CaseController {
     public ResponseEntity<CaseInstanceDTO> start(@RequestBody StartCaseCommand command) {
         var context = access.require(TianjiProcessPermissions.CASE_START_API);
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).cacheControl(CacheControl.noStore()).body(cases.start(context, command));
-    }
-    @Operation(operationId = "tianji.process.case.get", summary = "Get CMMN case instance")
-    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
-    @PermissionResource(key = TianjiProcessPermissions.CASE_GET_API, type = ResourceType.API, labelPage = "tianji.process.permissions", labelKey = "api.case.get",
-            allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE}, oauthScopes = TianjiProcessPermissions.CASE_READ_SCOPE)
-    @RequiresPermissions(codes = TianjiProcessPermissions.CASE_READ)
-    @PostMapping(path = "/get", consumes = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<CaseInstanceDTO> get(@RequestBody CaseInstanceQuery query) {
-        var context = access.require(TianjiProcessPermissions.CASE_GET_API);
-        return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).cacheControl(CacheControl.noStore()).body(cases.get(context, query));
     }
     @Operation(operationId = "tianji.process.case.actOnPlanItem", summary = "Act on CMMN case plan item")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)

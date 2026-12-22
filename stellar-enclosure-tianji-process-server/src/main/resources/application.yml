@@ -122,6 +122,7 @@ stellar:
     process:
       api:
         start-receipt-read-enabled: false
+        case-read-enabled: false
       automation:
         enabled: false
       events:

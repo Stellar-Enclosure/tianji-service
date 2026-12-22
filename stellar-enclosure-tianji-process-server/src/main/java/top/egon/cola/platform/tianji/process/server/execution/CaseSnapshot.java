@@ -55,8 +55,13 @@ public final class CaseSnapshot {
     }
 
     public CaseInstanceDTO projection(CaseContext context) {
+        return projection(context, true);
+    }
+
+    CaseInstanceDTO projection(CaseContext context, boolean advertiseActions) {
         requireRead(context, origin, model); var seed = origin.seed(); var projected = new ArrayList<CasePlanItemDTO>();
-        for (var item : items) projected.add(new CasePlanItemDTO(item.id(), item.definitionId(), kind(item), state(item), version(item), availableActions(context, item)));
+        for (var item : items) projected.add(new CasePlanItemDTO(item.id(), item.definitionId(), kind(item), state(item), version(item),
+                advertiseActions ? availableActions(context, item) : List.of()));
         return new CaseInstanceDTO(seed.caseInstanceId(), seed.caseDefinitionKey(), seed.releaseKey(), seed.businessKey(), seed.correlationId(), status, origin.createdAt(), observation.finishedAt(), projected);
     }
     public String version(CaseNativeAccess.PlanItem item) {
