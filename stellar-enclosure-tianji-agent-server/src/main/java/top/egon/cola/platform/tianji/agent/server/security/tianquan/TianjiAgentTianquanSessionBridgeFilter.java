@@ -110,6 +110,7 @@ public class TianjiAgentTianquanSessionBridgeFilter extends OncePerRequestFilter
     private final RegistryMetadata registryMetadata;
     private final TianquanJwtVerifier jwtVerifier;
     private final ObjectProvider<TianquanDataScopeProvider> dataScopeProviders;
+    private final boolean failClosed;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public TianjiAgentTianquanSessionBridgeFilter(
@@ -130,10 +131,20 @@ public class TianjiAgentTianquanSessionBridgeFilter extends OncePerRequestFilter
             PermissionPolicyRegistry policyRegistry,
             TianquanJwtVerifier jwtVerifier,
             ObjectProvider<TianquanDataScopeProvider> dataScopeProviders) {
+        this(actorResolver, policyRegistry, jwtVerifier, dataScopeProviders, true);
+    }
+
+    public TianjiAgentTianquanSessionBridgeFilter(
+            TianjiAgentTianquanActorResolver actorResolver,
+            PermissionPolicyRegistry policyRegistry,
+            TianquanJwtVerifier jwtVerifier,
+            ObjectProvider<TianquanDataScopeProvider> dataScopeProviders,
+            boolean failClosed) {
         this.actorResolver = actorResolver;
         this.registryMetadata = RegistryMetadata.extract(policyRegistry);
         this.jwtVerifier = jwtVerifier;
         this.dataScopeProviders = dataScopeProviders;
+        this.failClosed = failClosed;
     }
 
     @Override
@@ -181,7 +192,13 @@ public class TianjiAgentTianquanSessionBridgeFilter extends OncePerRequestFilter
             return;
         }
 
-        TianquanMeDataScopeVO meDataScope = resolveMeDataScope(resolved, rawBearer, portalSharedPath);
+        TianquanMeDataScopeVO meDataScope;
+        try {
+            meDataScope = resolveMeDataScope(resolved, rawBearer, portalSharedPath);
+        } catch (TianjiAgentTianquanSessionException ex) {
+            writeError(response, ex.getStatus().value(), ex.getMessage());
+            return;
+        }
         if (meDataScope != null && !meDataScope.hasApp("tianji") && !(portalSharedPath && meDataScope.hasApp("portal"))) {
             writeError(response, 403, "当前租户未开通天机智能编排应用权限");
             return;
@@ -287,7 +304,22 @@ public class TianjiAgentTianquanSessionBridgeFilter extends OncePerRequestFilter
         if (provider == null) {
             return null;
         }
-        return provider.load(rawBearer, portalSharedPath ? "tianji,portal,tianshu" : "tianji").orElse(null);
+        try {
+            var scope = provider.load(rawBearer, portalSharedPath ? "tianji,portal,tianshu" : "tianji").orElse(null);
+            if (scope == null && failClosed) {
+                throw TianjiAgentTianquanSessionException.forbidden("无法获取天权数据权限快照");
+            }
+            return scope;
+        } catch (TianjiAgentTianquanSessionException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            if (failClosed) {
+                log.warn("Failed to load Tianquan DataScope for Tianji (failClosed=true): {}", ex.getClass().getSimpleName());
+                throw TianjiAgentTianquanSessionException.forbidden("无法获取天权数据权限快照");
+            }
+            log.warn("Failed to load Tianquan DataScope for Tianji (failClosed=false): {}", ex.getClass().getSimpleName());
+            return null;
+        }
     }
 
     private static boolean isPortalSharedAgentPath(String path) {

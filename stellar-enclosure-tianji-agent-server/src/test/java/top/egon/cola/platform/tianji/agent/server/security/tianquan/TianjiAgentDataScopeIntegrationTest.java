@@ -103,6 +103,31 @@ class TianjiAgentDataScopeIntegrationTest {
     }
 
     @Test
+    void emptyUnifiedDataScopeStopsTheSessionBridge() throws Exception {
+        var bridge = new TianjiAgentTianquanSessionBridgeFilter(
+                req -> new TianjiAgentTianquanActor(2L, "test1", true, 100L, "admin", Set.of("portal")),
+                null, null, singleProvider((token, appCode) -> {
+                    assertEquals("tianji,portal,tianshu", appCode);
+                    return Optional.empty();
+                }));
+        var request = new MockHttpServletRequest("GET", "/api/tianji/v1/agent-runs/chats");
+        request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer tq_session_token");
+        var response = new MockHttpServletResponse();
+        AtomicReference<Boolean> reached = new AtomicReference<>(false);
+        bridge.doFilter(request, response, (req, res) -> reached.set(true));
+        assertEquals(403, response.getStatus());
+        assertEquals(false, reached.get());
+        assertNull(TianquanDataScopeContext.currentActor());
+
+        var failOpen = new TianjiAgentTianquanSessionBridgeFilter(
+                req -> new TianjiAgentTianquanActor(2L, "test1", true, 100L, "admin", Set.of("portal")),
+                null, null, singleProvider((token, appCode) -> Optional.empty()), false);
+        failOpen.doFilter(request, new MockHttpServletResponse(), (req, res) -> reached.set(true));
+        assertEquals(true, reached.get());
+        assertNull(TianquanDataScopeContext.currentActor());
+    }
+
+    @Test
     void bridgeFilterTranslatesDeptAndSubSelfAllAndServiceScopesIntoMemoryDataScopeDecisions() throws Exception {
         var kpGen = KeyPairGenerator.getInstance("RSA");
         kpGen.initialize(2048);

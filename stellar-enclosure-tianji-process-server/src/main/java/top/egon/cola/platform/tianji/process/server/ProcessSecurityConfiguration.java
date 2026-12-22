@@ -408,7 +408,8 @@ public class ProcessSecurityConfiguration {
                                 tianquanActorResolver,
                                 policyRegistries.getIfAvailable(),
                                 tianquanJwtVerifier,
-                                tianquanDataScopeProviders),
+                                tianquanDataScopeProviders,
+                                environment.getProperty("tianquan.auth.data-scope.fail-closed", Boolean.class, true)),
                         IdpBearerAuthenticationFilter.class);
             }
             http.addFilterAfter(new VerifiedProcessIssuerFilter(), IdpBearerAuthenticationFilter.class);

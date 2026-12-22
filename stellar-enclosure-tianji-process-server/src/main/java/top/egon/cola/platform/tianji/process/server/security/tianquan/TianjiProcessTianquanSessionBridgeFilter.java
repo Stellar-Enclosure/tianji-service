@@ -126,6 +126,7 @@ public class TianjiProcessTianquanSessionBridgeFilter extends OncePerRequestFilt
     private final RegistryMetadata registryMetadata;
     private final TianquanJwtVerifier jwtVerifier;
     private final ObjectProvider<TianquanDataScopeProvider> dataScopeProviders;
+    private final boolean failClosed;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public TianjiProcessTianquanSessionBridgeFilter(
@@ -146,10 +147,20 @@ public class TianjiProcessTianquanSessionBridgeFilter extends OncePerRequestFilt
             PermissionPolicyRegistry policyRegistry,
             TianquanJwtVerifier jwtVerifier,
             ObjectProvider<TianquanDataScopeProvider> dataScopeProviders) {
+        this(actorResolver, policyRegistry, jwtVerifier, dataScopeProviders, true);
+    }
+
+    public TianjiProcessTianquanSessionBridgeFilter(
+            TianjiProcessTianquanActorResolver actorResolver,
+            PermissionPolicyRegistry policyRegistry,
+            TianquanJwtVerifier jwtVerifier,
+            ObjectProvider<TianquanDataScopeProvider> dataScopeProviders,
+            boolean failClosed) {
         this.actorResolver = actorResolver;
         this.registryMetadata = RegistryMetadata.extract(policyRegistry);
         this.jwtVerifier = jwtVerifier;
         this.dataScopeProviders = dataScopeProviders;
+        this.failClosed = failClosed;
     }
 
     @Override
@@ -196,7 +207,13 @@ public class TianjiProcessTianquanSessionBridgeFilter extends OncePerRequestFilt
             return;
         }
 
-        TianquanMeDataScopeVO meDataScope = resolveMeDataScope(resolved, rawBearer);
+        TianquanMeDataScopeVO meDataScope;
+        try {
+            meDataScope = resolveMeDataScope(resolved, rawBearer);
+        } catch (TianjiProcessTianquanSessionException ex) {
+            writeError(response, ex.getStatus().value(), ex.getMessage());
+            return;
+        }
         if (meDataScope != null && !meDataScope.hasApp("tianji")) {
             writeError(response, 403, "当前租户未开通天机流程编排应用权限");
             return;
@@ -319,7 +336,22 @@ public class TianjiProcessTianquanSessionBridgeFilter extends OncePerRequestFilt
         if (provider == null) {
             return null;
         }
-        return provider.load(rawBearer, "tianji").orElse(null);
+        try {
+            var scope = provider.load(rawBearer, "tianji").orElse(null);
+            if (scope == null && failClosed) {
+                throw TianjiProcessTianquanSessionException.forbidden("无法获取天权数据权限快照");
+            }
+            return scope;
+        } catch (TianjiProcessTianquanSessionException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            if (failClosed) {
+                log.warn("Failed to load Tianquan DataScope for Tianji (failClosed=true): {}", ex.getClass().getSimpleName());
+                throw TianjiProcessTianquanSessionException.forbidden("无法获取天权数据权限快照");
+            }
+            log.warn("Failed to load Tianquan DataScope for Tianji (failClosed=false): {}", ex.getClass().getSimpleName());
+            return null;
+        }
     }
 
     static DataScopeDecision translateCompiledScope(
