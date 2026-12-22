@@ -3,10 +3,16 @@ package top.egon.cola.platform.tianji.agent.server.integration.live;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Size;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
+import org.springframework.http.MediaType;
 import org.springframework.lang.Nullable;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
 import top.egon.cola.platform.tianji.agent.domain.AgentLedgerException;
 import top.egon.cola.platform.tianji.agent.domain.TrustedAgentActor;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiAgentObjectStorageService.ArtifactViewVO;
@@ -14,7 +20,9 @@ import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiAgentOb
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiAgentObjectStorageService.DownloadedAssetVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiAgentObjectStorageService.LoadedAttachmentVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiAgentToolTraceVO.TianjiAgentStreamObserver;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiChatStreamWalService.AcquireOutcomeVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiExtensionOnboardingService.InstallProposalVO;
+import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiSiAgentChatRepository.ActiveChatRunVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiSiAgentChatRepository.ChatMessageVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiSiAgentChatRepository.ChatSessionDetailVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiSiAgentChatRepository.ChatSessionSummaryVO;
@@ -24,10 +32,13 @@ import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiSiAgent
 import top.egon.cola.platform.tianji.agent.server.integration.live.TianjiSiAgentFlowExecutionService.SiAgentInteractiveExecutionResultVO;
 import top.egon.cola.platform.tianji.agent.server.integration.live.YaoguangKnowledgeHttpClient.YaoguangHitVO;
 import top.egon.cola.platform.tianji.contract.agent.AgentErrorCodeEnum;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeContext;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanMeDataScopeVO;
 
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -36,12 +47,15 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Multi-turn SI Agent chat orchestration service supporting session CRUD, {@code clientMessageId}
- * idempotent replay, cooperative active-run cancellation, and real-time UTF-8 SSE event streaming.
+ * idempotent in-flight & completed deduplication, decoupled JDK 25 Virtual Thread producer execution,
+ * Redis Stream Write-Ahead Log (WAL) with {@code Last-Event-ID} exact catch-up, page-refresh
+ * {@code activeRun} discovery, and cross-Pod cooperative cancellation.
  */
 @Slf4j
 public class TianjiSiAgentChatService {
@@ -57,6 +71,8 @@ public class TianjiSiAgentChatService {
     private final ObjectMapper objectMapper;
     @Nullable
     private volatile TianjiConversationCompactionService compactionService;
+    private volatile TianjiChatStreamWalService walService;
+    private volatile TianjiContextObservabilityMetrics metrics;
     private final Map<String, ActiveStreamHandleVO> activeRuns = new ConcurrentHashMap<>();
 
     public TianjiSiAgentChatService(
@@ -81,12 +97,28 @@ public class TianjiSiAgentChatService {
                 .copy()
                 .findAndRegisterModules()
                 .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+        this.metrics = TianjiContextObservabilityMetrics.noop();
+        TianjiIntegratedRuntimeProperties fallbackProps = new TianjiIntegratedRuntimeProperties();
+        fallbackProps.getStreamWal().setRedisEnabled(false);
+        this.walService = new TianjiChatStreamWalService(fallbackProps, this.metrics);
     }
 
     public TianjiSiAgentChatService withCompactionService(
             @Nullable TianjiConversationCompactionService compactionService) {
         this.compactionService = compactionService;
         return this;
+    }
+
+    public TianjiSiAgentChatService withStreamWalService(
+            TianjiChatStreamWalService walService,
+            @Nullable TianjiContextObservabilityMetrics metrics) {
+        this.walService = Objects.requireNonNull(walService, "walService");
+        this.metrics = metrics == null ? TianjiContextObservabilityMetrics.noop() : metrics;
+        return this;
+    }
+
+    TianjiChatStreamWalService streamWalService() {
+        return walService;
     }
 
     public ChatSessionDetailVO createChat(TrustedAgentActor actor, @Nullable CreateChatCommand command) {
@@ -113,8 +145,9 @@ public class TianjiSiAgentChatService {
                 .orElseThrow(() -> new AgentLedgerException(
                         AgentErrorCodeEnum.TIANJI_RESOURCE_NOT_FOUND,
                         "Chat session not found: " + chatId));
+        ActiveChatRunVO activeRun = walService.findActiveRun(actor, stored.chatId()).orElse(null);
         if (storageService == null || stored.messages().isEmpty()) {
-            return stored;
+            return stored.withActiveRun(activeRun);
         }
         List<ChatMessageVO> hydrated = stored.messages().stream()
                 .map(msg -> {
@@ -136,7 +169,8 @@ public class TianjiSiAgentChatService {
                 .toList();
         return new ChatSessionDetailVO(
                 stored.chatId(), stored.title(), stored.agentKey(), stored.kbIds(),
-                hydrated, stored.revision(), stored.createdAt(), stored.updatedAt(), stored.rollingSummary());
+                hydrated, stored.revision(), stored.createdAt(), stored.updatedAt(),
+                stored.rollingSummary(), activeRun);
     }
 
     public TianjiWorkspaceService.WorkspaceInventoryVO workspace(
@@ -198,11 +232,15 @@ public class TianjiSiAgentChatService {
     }
 
     public void deleteChat(TrustedAgentActor actor, String chatId) {
+        ActiveChatRunVO active = walService.findActiveRun(actor, chatId).orElse(null);
         boolean deleted = repository.delete(actor, chatId);
         if (!deleted) {
             throw new AgentLedgerException(
                     AgentErrorCodeEnum.TIANJI_RESOURCE_NOT_FOUND,
                     "Chat session not found: " + chatId);
+        }
+        if (active != null) {
+            walService.requestCancel(actor, chatId, active.runId());
         }
         activeRuns.values().stream().filter(h -> h.actor.equals(actor) && h.chatId.equals(chatId.trim()))
                 .forEach(h -> h.cancelled.set(true));
@@ -212,16 +250,18 @@ public class TianjiSiAgentChatService {
     public Map<String, Object> cancelRun(TrustedAgentActor actor, String chatId, String runId) {
         Objects.requireNonNull(actor, "actor");
         getChat(actor, chatId);
-        ActiveStreamHandleVO handle = runId == null ? null : activeRuns.get(runId.trim());
-        boolean cancelled = false;
+        String trimmedRunId = runId == null ? "" : runId.trim();
+        ActiveStreamHandleVO handle = trimmedRunId.isEmpty() ? null : activeRuns.get(trimmedRunId);
+        boolean localCancelled = false;
         if (handle != null && handle.actor.equals(actor) && handle.chatId.equals(chatId.trim())) {
             handle.cancelled.set(true);
-            cancelled = true;
+            localCancelled = true;
         }
+        boolean walCancelled = !trimmedRunId.isEmpty() && walService.requestCancel(actor, chatId, trimmedRunId);
         return Map.of(
                 "chatId", chatId,
-                "runId", runId == null ? "" : runId,
-                "cancelled", cancelled,
+                "runId", trimmedRunId,
+                "cancelled", localCancelled || walCancelled,
                 "timestamp", Instant.now().toString());
     }
 
@@ -230,43 +270,40 @@ public class TianjiSiAgentChatService {
             String chatId,
             SendChatMessageCommand command,
             OutputStream outputStream) throws IOException {
+        streamMessage(actor, chatId, command, null, null, outputStream);
+    }
+
+    public void streamMessage(
+            TrustedAgentActor actor,
+            String chatId,
+            SendChatMessageCommand command,
+            @Nullable String lastEventId,
+            @Nullable HttpServletResponse response,
+            OutputStream outputStream) throws IOException {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(command, "command");
         Objects.requireNonNull(outputStream, "outputStream");
         if (!command.isMessageOrAttachmentPresent()) {
             throw new IllegalArgumentException("message or attachmentIds is required");
         }
+        TianjiChatStreamWalService.parseCursor(lastEventId);
+
         ChatSessionDetailVO session = getChat(actor, chatId);
         String clientMessageId = command.clientMessageId() != null && !command.clientMessageId().isBlank()
                 ? command.clientMessageId().trim()
                 : "msg-" + UUID.randomUUID();
 
-        // Idempotent replay check: if clientMessageId already has an assistant reply, replay stored turn.
+        // 1. Persisted idempotency check: if turn already committed to PostgreSQL, replay cleanly with SSE IDs
         ChatMessageVO existingReply = findIdempotentAssistantReply(session.messages(), clientMessageId);
         if (existingReply != null) {
-            replayExistingTurn(session.chatId(), existingReply, outputStream);
+            commitSseHeaders(response);
+            replayExistingTurn(session.chatId(), existingReply, outputStream, false);
             return;
         }
 
         String effectiveAgentKey = command.agentKey() != null && !command.agentKey().isBlank()
                 ? command.agentKey().trim()
                 : session.agentKey();
-        var observation = executionService.beginChat(actor, effectiveAgentKey, session.chatId(),
-                command.message() == null ? "" : command.message(), clientMessageId);
-        try {
-            processTurn(actor, session, command, outputStream, clientMessageId, effectiveAgentKey, observation);
-        } catch (RuntimeException | IOException failure) {
-            if (observation != null) observation.finish(TianjiSiAgentFlowExecutionService.terminalFailure(failure, false),
-                    null, "CHAT_ACCEPTANCE_FAILED");
-            throw failure;
-        }
-    }
-
-    private void processTurn(TrustedAgentActor actor, ChatSessionDetailVO session,
-                             SendChatMessageCommand command, OutputStream outputStream,
-                             String clientMessageId, String effectiveAgentKey,
-                             @Nullable TianjiObservedRun observation) throws IOException {
-        List<String> effectiveKbIds = command.kbIds() != null ? sanitizeKbIds(command.kbIds()) : session.kbIds();
         String activeSkillKey = command.activeSkillKey() != null && !command.activeSkillKey().isBlank()
                 ? command.activeSkillKey().trim()
                 : null;
@@ -276,10 +313,6 @@ public class TianjiSiAgentChatService {
                 ? storageService.loadAttachmentsForTurn(actor, session.chatId(), command.attachmentIds())
                 : List.of();
         List<AttachmentViewVO> attachmentViews = loadedAttachments.stream().map(LoadedAttachmentVO::view).toList();
-
-        List<ChatHistoryMessageVO> history = session.messages().stream()
-                .map(m -> new ChatHistoryMessageVO(m.role(), m.content()))
-                .toList();
 
         Instant userTimestamp = Instant.now();
         String userMessageId = "u-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
@@ -292,10 +325,47 @@ public class TianjiSiAgentChatService {
         String trimmedUserText = !rawText.isEmpty()
                 ? rawText
                 : (synthesizedTranscript != null ? synthesizedTranscript : "请分析并回答我上传的附件内容。");
+
+        // 2. In-flight deduplication check via Redis Stream WAL (prevents duplicate LLM runs on pre-runId reconnect)
+        AcquireOutcomeVO acquired = walService.acquireOrAttach(
+                actor,
+                session.chatId(),
+                clientMessageId,
+                effectiveAgentKey,
+                null,
+                userMessageId,
+                trimmedUserText,
+                activeSkillKey,
+                userTimestamp);
+        if (acquired.attachedExisting()) {
+            commitSseHeaders(response);
+            boolean served = walService.tailStream(
+                    actor, session.chatId(), acquired.walId(), lastEventId, outputStream, maxStreamWait());
+            if (!served) {
+                ChatSessionDetailVO refreshed = getChat(actor, session.chatId());
+                ChatMessageVO persisted = findIdempotentAssistantReply(refreshed.messages(), clientMessageId);
+                if (persisted != null) {
+                    replayExistingTurn(session.chatId(), persisted, outputStream, lastEventId != null && !lastEventId.isBlank());
+                }
+            }
+            return;
+        }
+
+        // 3. Synchronous pre-flight observation admission BEFORE committing HTTP 200 text/event-stream
+        final TianjiObservedRun observation;
+        try {
+            observation = executionService.beginChat(
+                    actor, effectiveAgentKey, session.chatId(), command.message() == null ? "" : command.message(), clientMessageId);
+        } catch (RuntimeException failure) {
+            walService.abortAcquisition(session.chatId(), clientMessageId, acquired.walId());
+            throw failure;
+        }
+
         if (observation != null && rawText.isEmpty()) {
             observation.point("CONTEXT", "resolved_user_message", Map.of("userInput", trimmedUserText,
                     "inputSource", synthesizedTranscript == null ? "ATTACHMENT" : "TRANSCRIPT"));
         }
+
         ChatMessageVO userMessage = new ChatMessageVO(
                 userMessageId,
                 "user",
@@ -317,16 +387,159 @@ public class TianjiSiAgentChatService {
                 "COMPLETED",
                 userTimestamp);
 
+        // Snapshot ThreadLocal contexts before spawning background JDK 25 Virtual Thread
+        Authentication capturedAuth = SecurityContextHolder.getContext().getAuthentication();
+        TianquanMeDataScopeVO capturedDataScope = TianquanDataScopeContext.currentActor();
+        Map<String, String> capturedMdc = MDC.getCopyOfContextMap();
+
+        commitSseHeaders(response);
+        metrics.recordSseProducerRun(actor.tenantId(), "started");
+
+        // 4. Launch decoupled background Producer Virtual Thread writing to Redis Stream WAL
+        String walId = acquired.walId();
+        Thread.ofVirtual()
+                .name("tianji-chat-producer-" + session.chatId())
+                .start(() -> runDecoupledProducer(
+                        actor,
+                        session,
+                        command,
+                        walId,
+                        clientMessageId,
+                        effectiveAgentKey,
+                        activeSkillKey,
+                        loadedAttachments,
+                        trimmedUserText,
+                        userMessage,
+                        observation,
+                        capturedAuth,
+                        capturedDataScope,
+                        capturedMdc));
+
+        // 5. Current request thread acts solely as a non-blocking WAL Consumer (client drops never kill Producer!)
+        walService.tailStream(actor, session.chatId(), walId, lastEventId, outputStream, maxStreamWait());
+    }
+
+    /**
+     * Resumes or tails an in-flight or recently completed chat run SSE stream from {@code Last-Event-ID}.
+     */
+    public void resumeRunStream(
+            TrustedAgentActor actor,
+            String chatId,
+            String runId,
+            @Nullable String lastEventId,
+            @Nullable HttpServletResponse response,
+            OutputStream outputStream) throws IOException {
+        Objects.requireNonNull(actor, "actor");
+        Objects.requireNonNull(outputStream, "outputStream");
+        if (runId == null || runId.isBlank()) {
+            throw new IllegalArgumentException("runId is required");
+        }
+        TianjiChatStreamWalService.StreamCursor cursor = TianjiChatStreamWalService.parseCursor(lastEventId);
+        ChatSessionDetailVO session = getChat(actor, chatId);
+        String trimmedRunId = runId.trim();
+
+        if (walService.hasAccessibleWal(actor, session.chatId(), trimmedRunId)) {
+            commitSseHeaders(response);
+            boolean served = walService.tailStream(
+                    actor, session.chatId(), trimmedRunId, lastEventId, outputStream, maxStreamWait());
+            if (served) {
+                return;
+            }
+        }
+
+        // WAL expired past TTL: consult PostgreSQL persisted turn ledger
+        ChatMessageVO persisted = findAssistantReplyByRunId(session.messages(), trimmedRunId);
+        if (persisted == null) {
+            metrics.recordSseResume(actor.tenantId(), "not_found");
+            throw new AgentLedgerException(
+                    AgentErrorCodeEnum.TIANJI_RESOURCE_NOT_FOUND,
+                    "Agent run stream not found: " + trimmedRunId);
+        }
+        metrics.recordSseResume(actor.tenantId(), "pg_fallback");
+        commitSseHeaders(response);
+        replayExistingTurn(session.chatId(), persisted, outputStream, !cursor.isOrigin());
+    }
+
+    private void runDecoupledProducer(
+            TrustedAgentActor actor,
+            ChatSessionDetailVO session,
+            SendChatMessageCommand command,
+            String walId,
+            String clientMessageId,
+            String effectiveAgentKey,
+            @Nullable String activeSkillKey,
+            List<LoadedAttachmentVO> loadedAttachments,
+            String trimmedUserText,
+            ChatMessageVO userMessage,
+            @Nullable TianjiObservedRun observation,
+            @Nullable Authentication capturedAuth,
+            @Nullable TianquanMeDataScopeVO capturedDataScope,
+            @Nullable Map<String, String> capturedMdc) {
+        if (capturedMdc != null) {
+            MDC.setContextMap(capturedMdc);
+        } else {
+            MDC.clear();
+        }
+        SecurityContext secCtx = SecurityContextHolder.createEmptyContext();
+        secCtx.setAuthentication(capturedAuth);
+        SecurityContextHolder.setContext(secCtx);
+
+        try (var ignoredScope = capturedDataScope != null
+                ? TianquanDataScopeContext.openActor(capturedDataScope)
+                : null) {
+            executeProducerTurn(
+                    actor,
+                    session,
+                    command,
+                    walId,
+                    clientMessageId,
+                    effectiveAgentKey,
+                    activeSkillKey,
+                    loadedAttachments,
+                    trimmedUserText,
+                    userMessage,
+                    observation);
+        } finally {
+            SecurityContextHolder.clearContext();
+            MDC.clear();
+        }
+    }
+
+    private void executeProducerTurn(
+            TrustedAgentActor actor,
+            ChatSessionDetailVO session,
+            SendChatMessageCommand command,
+            String walId,
+            String clientMessageId,
+            String effectiveAgentKey,
+            @Nullable String activeSkillKey,
+            List<LoadedAttachmentVO> loadedAttachments,
+            String trimmedUserText,
+            ChatMessageVO userMessage,
+            @Nullable TianjiObservedRun observation) {
+        List<String> effectiveKbIds = command.kbIds() != null ? sanitizeKbIds(command.kbIds()) : session.kbIds();
+        List<ChatHistoryMessageVO> history = session.messages().stream()
+                .map(m -> new ChatHistoryMessageVO(m.role(), m.content()))
+                .toList();
         String derivedTitle = DEFAULT_TITLE.equals(session.title()) && session.messages().isEmpty()
                 ? deriveTitle(trimmedUserText)
                 : session.title();
 
-        AtomicBoolean cancelledFlag = new AtomicBoolean(false);
+        AtomicBoolean cancelledFlag = new AtomicBoolean(walService.isCancelRequested(session.chatId(), walId));
         AtomicReference<String> rootRunIdRef = new AtomicReference<>();
-        Object writeLock = new Object();
+        WalMicroBatchWriter walWriter = new WalMicroBatchWriter(
+                session.chatId(),
+                walId,
+                walService,
+                objectMapper,
+                walService.config().getDeltaBatchWindowMs(),
+                walService.config().getDeltaBatchChars());
 
         TianjiAgentStreamObserver observer = new TianjiAgentStreamObserver() {
-            @Override public TianjiObservedRun observation() { return observation; }
+            @Override
+            public TianjiObservedRun observation() {
+                return observation;
+            }
 
             @Override
             public void onRunStarted(
@@ -339,6 +552,7 @@ public class TianjiSiAgentChatService {
                 if (depth == 0) {
                     rootRunIdRef.set(runId);
                     activeRuns.put(runId, new ActiveStreamHandleVO(actor, session.chatId(), cancelledFlag));
+                    walService.bindRunId(session.chatId(), walId, runId, agentKey, agentDisplayName);
                 }
                 Map<String, Object> event = new LinkedHashMap<>();
                 event.put("chatId", session.chatId());
@@ -349,53 +563,61 @@ public class TianjiSiAgentChatService {
                 event.put("agentVersion", agentVersion);
                 event.put("depth", depth);
                 event.put("timestamp", Instant.now().toString());
-                writeSseQuietly(outputStream, writeLock, "run_started", event);
+                walWriter.emitEvent("run_started", event, null);
             }
 
             @Override
             public void onToolCallStarted(TianjiAgentToolTraceVO started) {
-                writeSseQuietly(outputStream, writeLock, "tool_call_started", started);
+                walWriter.emitEvent("tool_call_started", started, null);
             }
 
             @Override
             public void onToolCallFinished(TianjiAgentToolTraceVO finished) {
-                writeSseQuietly(outputStream, writeLock, "tool_call_finished", finished);
+                walWriter.emitEvent("tool_call_finished", finished, null);
             }
 
             @Override
             public void onCitation(YaoguangHitVO citation) {
-                writeSseQuietly(outputStream, writeLock, "citation", citation);
+                walWriter.emitEvent("citation", citation, null);
             }
 
             @Override
             public void onGroundingEntryPoint(String searchEntryPointHtml) {
                 if (searchEntryPointHtml != null && !searchEntryPointHtml.isBlank()) {
-                    writeSseQuietly(outputStream, writeLock, "grounding_entry_point", Map.of("html", searchEntryPointHtml));
+                    walWriter.emitEvent("grounding_entry_point", Map.of("html", searchEntryPointHtml), null);
                 }
             }
 
             @Override
             public void onArtifact(ArtifactViewVO artifact) {
-                writeSseQuietly(outputStream, writeLock, "artifact", artifact);
+                walWriter.emitEvent("artifact", artifact, null);
             }
 
             @Override
             public void onInstallProposal(InstallProposalVO proposal) {
-                writeSseQuietly(outputStream, writeLock, "install_proposal", proposal);
+                walWriter.emitEvent("install_proposal", proposal, null);
             }
 
             @Override
             public void onDelta(String textDelta) {
-                writeSseQuietly(outputStream, writeLock, "delta", Map.of("content", textDelta));
+                walWriter.appendDelta(textDelta);
             }
 
             @Override
             public boolean isCancelled() {
-                return cancelledFlag.get();
+                if (cancelledFlag.get()) {
+                    return true;
+                }
+                if (walService.isCancelRequested(session.chatId(), walId)) {
+                    cancelledFlag.set(true);
+                    return true;
+                }
+                return false;
             }
         };
 
-        try {
+        try (AutoCloseable ignoredCancelSub = walService.subscribeCancelSignal(
+                session.chatId(), walId, () -> cancelledFlag.set(true))) {
             SiAgentInteractiveExecutionResultVO result = executionService.executeInteractive(
                     actor,
                     new InteractiveSiAgentCommand(
@@ -415,10 +637,11 @@ public class TianjiSiAgentChatService {
                             command.orchestrationMode(),
                             command.searchMode(),
                             session.messages(),
-                            userMessageId,
+                            userMessage.messageId(),
                             TianjiConversationCompactionService.toSlot(session.rollingSummary())),
                     observer);
 
+            walWriter.flushPendingDelta();
             String finalStatus = cancelledFlag.get() ? "CANCELLED" : result.status();
             ChatMessageVO assistantMessage = new ChatMessageVO(
                     "a-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16),
@@ -441,23 +664,24 @@ public class TianjiSiAgentChatService {
                     finalStatus,
                     Instant.now(), result.ragExecution());
 
-            // Re-read latest rollingSummary in case sync fallback compaction persisted an updated summary during executeInteractive
-            var latestRollingSummary = repository.findById(actor, session.chatId())
-                    .map(ChatSessionDetailVO::rollingSummary)
-                    .orElse(session.rollingSummary());
-            List<ChatMessageVO> updatedMessages = appendBoundedMessages(session.messages(), userMessage, assistantMessage);
+            // Re-read latest state & rollingSummary so concurrent title edits or sync compaction are preserved
+            var latestStored = repository.findById(actor, session.chatId()).orElse(session);
+            List<ChatMessageVO> updatedMessages = appendBoundedMessages(latestStored.messages(), userMessage, assistantMessage);
+            String titleToPersist = DEFAULT_TITLE.equals(latestStored.title()) ? derivedTitle : latestStored.title();
             ChatStateRecordVO nextState = new ChatStateRecordVO(
-                    derivedTitle,
+                    titleToPersist,
                     effectiveAgentKey,
                     effectiveKbIds,
                     updatedMessages,
-                    latestRollingSummary);
+                    latestStored.rollingSummary());
             ChatSessionDetailVO saved = repository.updateState(actor, session.chatId(), nextState, Instant.now());
             if ("COMPLETED".equals(finalStatus) && compactionService != null) {
                 compactionService.schedulePostTurnCompactionIfNeeded(actor, saved.chatId(), effectiveAgentKey);
             }
 
-            if (observation != null) observation.finish(finalStatus, result.answer(), null);
+            if (observation != null) {
+                observation.finish(finalStatus, result.answer(), null);
+            }
             Map<String, Object> finishedPayload = new LinkedHashMap<>();
             finishedPayload.put("chatId", saved.chatId());
             finishedPayload.put("title", saved.title());
@@ -468,32 +692,59 @@ public class TianjiSiAgentChatService {
             finishedPayload.put("durationMs", result.durationMs());
             finishedPayload.put("ragExecution", result.ragExecution());
             finishedPayload.put("autoWrittenMemories", result.autoWrittenMemories());
-            writeSseFrame(outputStream, writeLock, "run_finished", finishedPayload);
-        } catch (RuntimeException ex) {
-            if (observation != null) observation.finish(TianjiSiAgentFlowExecutionService.terminalFailure(ex, cancelledFlag.get()),
-                    null, "CHAT_EXECUTION_FAILED");
+            walWriter.emitEvent("run_finished", finishedPayload, "CANCELLED".equals(finalStatus) ? "CANCELLED" : "COMPLETED");
+            metrics.recordSseProducerRun(actor.tenantId(), "CANCELLED".equals(finalStatus) ? "cancelled" : "completed");
+        } catch (Exception ex) {
+            walWriter.flushPendingDelta();
+            RuntimeException runtimeEx = (ex instanceof RuntimeException re) ? re : new IllegalStateException(ex);
+            String termState = TianjiSiAgentFlowExecutionService.terminalFailure(runtimeEx, cancelledFlag.get());
+            if (observation != null) {
+                observation.finish(termState, null, "CHAT_EXECUTION_FAILED");
+            }
             log.warn("Chat turn execution failed chatId={} agentKey={} errorType={}",
-                    session.chatId(), effectiveAgentKey, ex.getClass().getSimpleName());
+                    session.chatId(), effectiveAgentKey, runtimeEx.getClass().getSimpleName());
             Map<String, Object> errPayload = new LinkedHashMap<>();
             errPayload.put("chatId", session.chatId());
             errPayload.put("runId", rootRunIdRef.get());
             String errorCode = "CHAT_EXECUTION_FAILED";
-            if (ex instanceof top.egon.cola.component.common.core.exception.CommonException common
+            if (runtimeEx instanceof top.egon.cola.component.common.core.exception.CommonException common
                     && common.getStatus().startsWith("RAG_")) {
                 errorCode = common.getStatus();
-            } else if (ex instanceof AgentLedgerException ledgerEx
+            } else if (runtimeEx instanceof AgentLedgerException ledgerEx
                     && ledgerEx.code() == AgentErrorCodeEnum.TIANJI_BUDGET_EXCEEDED) {
                 errorCode = AgentErrorCodeEnum.TIANJI_BUDGET_EXCEEDED.name();
+            } else if ("CANCELLED".equals(termState)) {
+                errorCode = "RUN_CANCELLED";
             }
             errPayload.put("code", errorCode);
-            errPayload.put("message", safeClientErrorMessage(ex));
-            writeSseFrame(outputStream, writeLock, "error", errPayload);
+            errPayload.put("message", "CANCELLED".equals(termState) ? "当前生成任务已停止。" : safeClientErrorMessage(runtimeEx));
+            walWriter.emitEvent("error", errPayload, "CANCELLED".equals(termState) ? "CANCELLED" : "FAILED");
+            metrics.recordSseProducerRun(actor.tenantId(), "CANCELLED".equals(termState) ? "cancelled" : "failed");
         } finally {
             String trackedRunId = rootRunIdRef.get();
             if (trackedRunId != null) {
                 activeRuns.remove(trackedRunId);
             }
         }
+    }
+
+    private Duration maxStreamWait() {
+        Duration exec = properties.getExecutionTimeout();
+        if (exec == null || exec.isNegative() || exec.isZero()) {
+            return Duration.ofSeconds(150);
+        }
+        return exec.plusSeconds(30);
+    }
+
+    private static void commitSseHeaders(@Nullable HttpServletResponse response) {
+        if (response == null || response.isCommitted()) {
+            return;
+        }
+        response.setStatus(HttpServletResponse.SC_OK);
+        response.setContentType(MediaType.TEXT_EVENT_STREAM_VALUE);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setHeader("Cache-Control", "no-store");
+        response.setHeader("X-Accel-Buffering", "no");
     }
 
     @Nullable
@@ -506,32 +757,52 @@ public class TianjiSiAgentChatService {
         return null;
     }
 
-    private void replayExistingTurn(String chatId, ChatMessageVO assistantMsg, OutputStream out) throws IOException {
-        Object lock = new Object();
-        Map<String, Object> started = new LinkedHashMap<>();
-        started.put("chatId", chatId);
-        started.put("runId", assistantMsg.runId());
-        started.put("agentKey", assistantMsg.agentKey());
-        started.put("agentDisplayName", assistantMsg.agentDisplayName());
-        started.put("agentVersion", assistantMsg.agentVersion());
-        started.put("depth", 0);
-        started.put("idempotentReplay", true);
-        started.put("timestamp", Instant.now().toString());
-        writeSseFrame(out, lock, "run_started", started);
-        for (YaoguangHitVO citation : assistantMsg.citations()) {
-            writeSseFrame(out, lock, "citation", citation);
+    @Nullable
+    private static ChatMessageVO findAssistantReplyByRunId(List<ChatMessageVO> messages, String runId) {
+        for (ChatMessageVO msg : messages) {
+            if ("assistant".equalsIgnoreCase(msg.role()) && runId.equals(msg.runId())) {
+                return msg;
+            }
         }
-        if (assistantMsg.searchEntryPointHtml() != null && !assistantMsg.searchEntryPointHtml().isBlank()) {
-            writeSseFrame(out, lock, "grounding_entry_point", Map.of("html", assistantMsg.searchEntryPointHtml()));
-        }
-        for (ArtifactViewVO artifact : assistantMsg.artifacts()) {
-            writeSseFrame(out, lock, "artifact", artifact);
-        }
-        for (InstallProposalVO proposal : assistantMsg.installProposals()) {
-            writeSseFrame(out, lock, "install_proposal", proposal);
-        }
-        if (assistantMsg.content() != null && !assistantMsg.content().isEmpty()) {
-            writeSseFrame(out, lock, "delta", Map.of("content", assistantMsg.content()));
+        return null;
+    }
+
+    private void replayExistingTurn(
+            String chatId,
+            ChatMessageVO assistantMsg,
+            OutputStream out,
+            boolean terminalOnly) throws IOException {
+        long baseMillis = assistantMsg.createdAt() != null
+                ? Math.max(1L, assistantMsg.createdAt().toEpochMilli())
+                : System.currentTimeMillis();
+        long seq = 0L;
+        if (!terminalOnly) {
+            Map<String, Object> started = new LinkedHashMap<>();
+            started.put("chatId", chatId);
+            started.put("runId", assistantMsg.runId());
+            started.put("agentKey", assistantMsg.agentKey());
+            started.put("agentDisplayName", assistantMsg.agentDisplayName());
+            started.put("agentVersion", assistantMsg.agentVersion());
+            started.put("depth", 0);
+            started.put("idempotentReplay", true);
+            started.put("timestamp", Instant.now().toString());
+            writeReplayFrame(out, baseMillis + "-" + (seq++), "run_started", started);
+            for (YaoguangHitVO citation : assistantMsg.citations()) {
+                writeReplayFrame(out, baseMillis + "-" + (seq++), "citation", citation);
+            }
+            if (assistantMsg.searchEntryPointHtml() != null && !assistantMsg.searchEntryPointHtml().isBlank()) {
+                writeReplayFrame(out, baseMillis + "-" + (seq++), "grounding_entry_point",
+                        Map.of("html", assistantMsg.searchEntryPointHtml()));
+            }
+            for (ArtifactViewVO artifact : assistantMsg.artifacts()) {
+                writeReplayFrame(out, baseMillis + "-" + (seq++), "artifact", artifact);
+            }
+            for (InstallProposalVO proposal : assistantMsg.installProposals()) {
+                writeReplayFrame(out, baseMillis + "-" + (seq++), "install_proposal", proposal);
+            }
+            if (assistantMsg.content() != null && !assistantMsg.content().isEmpty()) {
+                writeReplayFrame(out, baseMillis + "-" + (seq++), "delta", Map.of("content", assistantMsg.content()));
+            }
         }
         Map<String, Object> finished = new LinkedHashMap<>();
         finished.put("chatId", chatId);
@@ -540,7 +811,12 @@ public class TianjiSiAgentChatService {
         finished.put("idempotentReplay", true);
         finished.put("message", assistantMsg);
         finished.put("ragExecution", assistantMsg.ragExecution());
-        writeSseFrame(out, lock, "run_finished", finished);
+        writeReplayFrame(out, baseMillis + "-" + seq, "run_finished", finished);
+    }
+
+    private void writeReplayFrame(OutputStream out, String entryId, String eventName, Object payload) throws IOException {
+        String json = objectMapper.writeValueAsString(payload);
+        TianjiChatStreamWalService.writeSseEntry(out, entryId, eventName, json);
     }
 
     private static List<ChatMessageVO> appendBoundedMessages(
@@ -557,20 +833,75 @@ public class TianjiSiAgentChatService {
         return List.copyOf(combined.subList(combined.size() - MAX_STORED_MESSAGES, combined.size()));
     }
 
-    private void writeSseQuietly(OutputStream out, Object lock, String eventName, Object data) {
-        try {
-            writeSseFrame(out, lock, eventName, data);
-        } catch (IOException ex) {
-            log.debug("SSE client disconnected during event={}: {}", eventName, ex.getMessage());
-        }
-    }
+    /**
+     * Micro-batches rapid {@code delta} chunks (by char threshold or elapsed time window) before writing
+     * to the Redis Stream WAL, and flushes immediately prior to any non-delta event.
+     */
+    static final class WalMicroBatchWriter {
+        private final String chatId;
+        private final String walId;
+        private final TianjiChatStreamWalService walService;
+        private final ObjectMapper objectMapper;
+        private final long batchWindowNanos;
+        private final int batchChars;
+        private final StringBuilder pendingDelta = new StringBuilder();
+        private long windowStartedNanos = 0L;
 
-    private void writeSseFrame(OutputStream out, Object lock, String eventName, Object data) throws IOException {
-        String json = objectMapper.writeValueAsString(data);
-        byte[] bytes = ("event: " + eventName + "\ndata: " + json + "\n\n").getBytes(StandardCharsets.UTF_8);
-        synchronized (lock) {
-            out.write(bytes);
-            out.flush();
+        WalMicroBatchWriter(
+                String chatId,
+                String walId,
+                TianjiChatStreamWalService walService,
+                ObjectMapper objectMapper,
+                long batchWindowMs,
+                int batchChars) {
+            this.chatId = chatId;
+            this.walId = walId;
+            this.walService = walService;
+            this.objectMapper = objectMapper;
+            this.batchWindowNanos = TimeUnit.MILLISECONDS.toNanos(Math.max(0L, batchWindowMs));
+            this.batchChars = Math.max(1, batchChars);
+        }
+
+        synchronized void appendDelta(String chunk) {
+            if (chunk == null || chunk.isEmpty()) {
+                return;
+            }
+            long now = System.nanoTime();
+            if (pendingDelta.isEmpty()) {
+                windowStartedNanos = now;
+            }
+            pendingDelta.append(chunk);
+            if (pendingDelta.length() >= batchChars || (now - windowStartedNanos) >= batchWindowNanos) {
+                flushPendingDeltaLocked();
+            }
+        }
+
+        synchronized void flushPendingDelta() {
+            flushPendingDeltaLocked();
+        }
+
+        synchronized void emitEvent(String eventName, Object payload, @Nullable String terminalStatus) {
+            flushPendingDeltaLocked();
+            writeEntryLocked(eventName, payload, terminalStatus);
+        }
+
+        private void flushPendingDeltaLocked() {
+            if (pendingDelta.isEmpty()) {
+                return;
+            }
+            String text = pendingDelta.toString();
+            pendingDelta.setLength(0);
+            writeEntryLocked("delta", Map.of("content", text), null);
+        }
+
+        private void writeEntryLocked(String eventName, Object payload, @Nullable String terminalStatus) {
+            try {
+                String json = objectMapper.writeValueAsString(payload);
+                walService.appendFrame(chatId, walId, eventName, json, terminalStatus);
+            } catch (Exception ex) {
+                log.warn("Failed to append WAL frame chatId={} walId={} event={}: {}",
+                        chatId, walId, eventName, ex.getClass().getSimpleName());
+            }
         }
     }
 

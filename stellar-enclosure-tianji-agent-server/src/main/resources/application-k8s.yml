@@ -33,6 +33,17 @@ stellar:
         coding-enabled: ${TIANJI_CODING_ENABLED:false}
         observations-enabled: ${TIANJI_OBSERVATIONS_ENABLED:false}
         observation-endpoint: ${TIANJI_OBSERVATION_ENDPOINT:http://tianxuan-service.ziwei-test.svc.cluster.local:8080/api/v1/tianxuan/agent-observations/events}
+        stream-wal:
+          redis-enabled: ${TIANJI_STREAM_WAL_REDIS_ENABLED:false}
+          cluster: ${DTP_REDIS_CLUSTER:true}
+          ssl: ${DTP_REDIS_SSL:true}
+          host: ${DTP_REDIS_HOST:redis-test-leader.data-test.svc.cluster.local}
+          port: ${DTP_REDIS_PORT:6379}
+          username: ${TIANQUAN_AUTH_REDIS_USERNAME:${DTP_REDIS_USERNAME:}}
+          password: ${TIANQUAN_AUTH_REDIS_PASSWORD:${DTP_REDIS_PASSWORD:}}
+          trust-cert-path: ${TIANQUAN_AUTH_TRUST_CERT_PATH:/etc/stellar/trust/ca.crt}
+          ttl: ${TIANJI_STREAM_WAL_TTL:15m}
+          max-entries: ${TIANJI_STREAM_WAL_MAX_ENTRIES:2000}
       api:
         enabled: ${STELLAR_TIANJI_AGENT_API_ENABLED:true}
       storage:

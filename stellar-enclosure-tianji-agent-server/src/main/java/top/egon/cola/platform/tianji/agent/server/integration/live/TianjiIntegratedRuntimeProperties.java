@@ -106,4 +106,28 @@ public class TianjiIntegratedRuntimeProperties {
     private String memoryEmbeddingModel = "bge-m3";
     private int memoryEmbeddingDimensions = 1024;
     private Duration memoryDefaultTtl = Duration.ofDays(180);
+
+    /**
+     * Decoupled Redis Stream WAL + Last-Event-ID resumable SSE configuration.
+     */
+    private StreamWalProperties streamWal = new StreamWalProperties();
+
+    @Data
+    public static class StreamWalProperties {
+        private boolean redisEnabled = false;
+        private boolean cluster = true;
+        private boolean ssl = true;
+        private String host = "redis-test-leader.data-test.svc.cluster.local";
+        private int port = 6379;
+        private String username = "";
+        private String password = "";
+        private String trustCertPath = "/etc/stellar/trust/ca.crt";
+        private int poolSize = 8;
+        private int minIdleSize = 2;
+        private Duration ttl = Duration.ofMinutes(15);
+        private int maxEntries = 2_000;
+        private long deltaBatchWindowMs = 40L;
+        private int deltaBatchChars = 32;
+        private int heartbeatIntervalSeconds = 10;
+    }
 }

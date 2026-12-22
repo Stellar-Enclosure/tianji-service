@@ -785,6 +785,7 @@ public class TianjiSiAgentFlowExecutionService {
             }
             String flowId = "tianji-si-" + sanitizedAgentName + "-" + UUID.randomUUID().toString().substring(0, 8);
 
+            final YaoguangRagToolCallback liveRagTool = ragTool;
             RunScopedToolChatModel runChatModel = new RunScopedToolChatModel(
                     yuhengChatModel,
                     DefaultToolCallingChatOptions.builder()
@@ -794,7 +795,10 @@ public class TianjiSiAgentFlowExecutionService {
                             .toolCallbacks(List.copyOf(tools))
                             .build(),
                     assembled.finalSystemInstruction(),
-                    observation, observer, delegationContext
+                    observation, observer, delegationContext,
+                    () -> delegationContext.depth() == 0
+                            && (liveRagTool == null || liveRagTool.citations().isEmpty())
+                            && subAgentCallbacks.stream().allMatch(cb -> cb.propagatedCitations().isEmpty())
             );
 
             AgentConfigDTO leaf = new AgentConfigDTO(
@@ -945,7 +949,9 @@ public class TianjiSiAgentFlowExecutionService {
             answer = delivery.answer();
             List<YaoguangHitVO> citations = delivery.citations();
             if (delegationContext.depth() == 0) {
-                if (!answer.isEmpty()) emitDeltaChunks(answer, observer);
+                if (!answer.isEmpty() && !runChatModel.streamedLiveInFinalCall()) {
+                    emitDeltaChunks(answer, observer);
+                }
                 for (YaoguangHitVO citation : citations) observer.onCitation(citation);
             }
             TianjiRagExecutionVO ragExecution = ragTool == null
@@ -1488,17 +1494,54 @@ public class TianjiSiAgentFlowExecutionService {
         private final TianjiAgentStreamObserver observer;
         private final TianjiDelegationExecutionContext turn;
         private final java.util.concurrent.atomic.AtomicLong cachedTokensAcc = new java.util.concurrent.atomic.AtomicLong(-1L);
+        private final java.util.function.BooleanSupplier allowLiveDelta;
+        private final java.util.concurrent.atomic.AtomicBoolean finalCallStreamedLive =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
 
         private RunScopedToolChatModel(ChatModel delegate, ChatOptions defaultOptions,
                                        String exactSystemInstruction,
                                        @Nullable TianjiObservedRun observation, TianjiAgentStreamObserver observer,
-                                       TianjiDelegationExecutionContext turn) {
+                                       TianjiDelegationExecutionContext turn,
+                                       java.util.function.BooleanSupplier allowLiveDelta) {
             this.turn = turn;
             this.delegate = delegate;
             this.defaultOptions = defaultOptions;
             this.exactSystemInstruction = exactSystemInstruction;
             this.observation = observation;
             this.observer = observer;
+            this.allowLiveDelta = allowLiveDelta == null ? () -> false : allowLiveDelta;
+        }
+
+        boolean streamedLiveInFinalCall() {
+            return finalCallStreamedLive.get();
+        }
+
+        private void forwardLiveChunk(ChatResponse res, java.util.concurrent.atomic.AtomicBoolean sawToolCallInThisStream) {
+            if (observer.isCancelled()) {
+                throw new java.util.concurrent.CancellationException("Agent turn cancelled");
+            }
+            if (res == null || res.getResults() == null || res.getResults().isEmpty()) {
+                return;
+            }
+            for (var gen : res.getResults()) {
+                if (gen == null || gen.getOutput() == null) {
+                    continue;
+                }
+                var out = gen.getOutput();
+                if (out.getToolCalls() != null && !out.getToolCalls().isEmpty()) {
+                    sawToolCallInThisStream.set(true);
+                    finalCallStreamedLive.set(false);
+                    continue;
+                }
+                String chunkText = out.getText();
+                if (!sawToolCallInThisStream.get()
+                        && chunkText != null
+                        && !chunkText.isEmpty()
+                        && allowLiveDelta.getAsBoolean()) {
+                    observer.onDelta(chunkText);
+                    finalCallStreamedLive.set(true);
+                }
+            }
         }
 
         @Nullable
@@ -1583,6 +1626,7 @@ public class TianjiSiAgentFlowExecutionService {
         @Override
         public ChatResponse call(Prompt rawPrompt) {
             requireActive();
+            finalCallStreamedLive.set(false);
             Prompt prompt = withExactSystemInstruction(rawPrompt);
             if (observation == null) {
                 ChatResponse res = delegate.call(prompt);
@@ -1606,15 +1650,21 @@ public class TianjiSiAgentFlowExecutionService {
         public Flux<ChatResponse> stream(Prompt rawPrompt) {
             return Flux.defer(() -> {
                 requireActive();
+                finalCallStreamedLive.set(false);
+                var sawToolCall = new java.util.concurrent.atomic.AtomicBoolean(false);
                 Prompt prompt = withExactSystemInstruction(rawPrompt);
                 if (observation == null) {
-                    return delegate.stream(prompt).doOnNext(this::captureCachedTokens);
+                    return delegate.stream(prompt).doOnNext(res -> {
+                        captureCachedTokens(res);
+                        forwardLiveChunk(res, sawToolCall);
+                    });
                 }
                 var call = observation.model(prompt);
                 return Flux.defer(() -> delegate.stream(prompt))
                         .doOnNext(res -> {
                             captureCachedTokens(res);
                             call.result(res);
+                            forwardLiveChunk(res, sawToolCall);
                         })
                         .doOnComplete(() -> call.finish("SUCCEEDED", null))
                         .doOnError(error -> call.finish(terminalFailure(error, observer.isCancelled()), "MODEL_STREAM_FAILED"))

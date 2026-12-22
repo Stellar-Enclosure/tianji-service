@@ -136,6 +136,9 @@ import top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.P
 @PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.chatSendMessage", defaultLocale = "en-US",
         defaults = {@LocalizedText(locale = "en-US", text = "Send a message and stream SI Agent response"),
                 @LocalizedText(locale = "zh-CN", text = "发送智能助手流式问答消息")})
+@PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.chatResumeStream", defaultLocale = "en-US",
+        defaults = {@LocalizedText(locale = "en-US", text = "Resume an owned SI Agent chat SSE stream from Last-Event-ID"),
+                @LocalizedText(locale = "zh-CN", text = "基于 Last-Event-ID 断点续订智能助手流式响应")})
 @PermissionMessage(pageCode = "tianji.permissions", key = "api.agent.chatCancelRun", defaultLocale = "en-US",
         defaults = {@LocalizedText(locale = "en-US", text = "Cancel an active SI Agent chat generation run"),
                 @LocalizedText(locale = "zh-CN", text = "终止智能助手当前生成任务")})
@@ -284,6 +287,7 @@ public final class TianjiAgentPermissions {
     public static final String CHAT_UPDATE_API = "tianji.api.agent.chatUpdate";
     public static final String CHAT_DELETE_API = "tianji.api.agent.chatDelete";
     public static final String CHAT_SEND_MESSAGE_API = "tianji.api.agent.chatSendMessage";
+    public static final String CHAT_RESUME_STREAM_API = "tianji.api.agent.chatResumeStream";
     public static final String CHAT_CANCEL_RUN_API = "tianji.api.agent.chatCancelRun";
     public static final String CHAT_ATTACHMENT_UPLOAD_API = "tianji.api.agent.chatAttachmentUpload";
     public static final String CHAT_ATTACHMENT_READ_API = "tianji.api.agent.chatAttachmentRead";

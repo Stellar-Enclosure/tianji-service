@@ -317,6 +317,13 @@ public class TianjiIntegratedRuntimeConfiguration {
          .withLiveMemoryService(liveMemoryService);
     }
 
+    @Bean("tianjiChatStreamWalService")
+    TianjiChatStreamWalService tianjiChatStreamWalService(
+            TianjiIntegratedRuntimeProperties properties,
+            @Qualifier("tianjiContextObservabilityMetrics") TianjiContextObservabilityMetrics contextMetrics) {
+        return new TianjiChatStreamWalService(properties, contextMetrics);
+    }
+
     @Bean("tianjiSiAgentChatService")
     TianjiSiAgentChatService tianjiSiAgentChatService(
             @Qualifier("tianjiSiAgentChatRepository") TianjiSiAgentChatRepository chatRepository,
@@ -324,13 +331,16 @@ public class TianjiIntegratedRuntimeConfiguration {
             @Qualifier("tianjiAgentObjectStorageService") TianjiAgentObjectStorageService storageService,
             TianjiIntegratedRuntimeProperties properties,
             ObjectProvider<ObjectMapper> objectMappers,
-            @Qualifier("tianjiConversationCompactionService") TianjiConversationCompactionService compactionService) {
+            @Qualifier("tianjiConversationCompactionService") TianjiConversationCompactionService compactionService,
+            @Qualifier("tianjiChatStreamWalService") TianjiChatStreamWalService streamWalService,
+            @Qualifier("tianjiContextObservabilityMetrics") TianjiContextObservabilityMetrics contextMetrics) {
         return new TianjiSiAgentChatService(
                 chatRepository,
                 executionService,
                 storageService,
                 properties,
                 objectMappers.getIfAvailable(ObjectMapper::new)
-        ).withCompactionService(compactionService);
+        ).withCompactionService(compactionService)
+         .withStreamWalService(streamWalService, contextMetrics);
     }
 }

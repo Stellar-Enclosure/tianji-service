@@ -560,6 +560,18 @@ public class TianjiSiAgentChatRepository {
             Instant updatedAt) {
     }
 
+    public record ActiveChatRunVO(
+            String runId,
+            String clientMessageId,
+            String agentKey,
+            @Nullable String agentDisplayName,
+            @Nullable String userMessageId,
+            String userMessageContent,
+            @Nullable String activeSkillKey,
+            String status,
+            Instant startedAt) {
+    }
+
     public record ChatSessionDetailVO(
             String chatId,
             String title,
@@ -569,7 +581,21 @@ public class TianjiSiAgentChatRepository {
             long revision,
             Instant createdAt,
             Instant updatedAt,
-            @Nullable RollingSummaryStateVO rollingSummary) {
+            @Nullable RollingSummaryStateVO rollingSummary,
+            @Nullable ActiveChatRunVO activeRun) {
+
+        public ChatSessionDetailVO(
+                String chatId,
+                String title,
+                String agentKey,
+                List<String> kbIds,
+                List<ChatMessageVO> messages,
+                long revision,
+                Instant createdAt,
+                Instant updatedAt,
+                @Nullable RollingSummaryStateVO rollingSummary) {
+            this(chatId, title, agentKey, kbIds, messages, revision, createdAt, updatedAt, rollingSummary, null);
+        }
 
         public ChatSessionDetailVO(
                 String chatId,
@@ -580,7 +606,12 @@ public class TianjiSiAgentChatRepository {
                 long revision,
                 Instant createdAt,
                 Instant updatedAt) {
-            this(chatId, title, agentKey, kbIds, messages, revision, createdAt, updatedAt, null);
+            this(chatId, title, agentKey, kbIds, messages, revision, createdAt, updatedAt, null, null);
+        }
+
+        public ChatSessionDetailVO withActiveRun(@Nullable ActiveChatRunVO nextActiveRun) {
+            return new ChatSessionDetailVO(
+                    chatId, title, agentKey, kbIds, messages, revision, createdAt, updatedAt, rollingSummary, nextActiveRun);
         }
     }
 }

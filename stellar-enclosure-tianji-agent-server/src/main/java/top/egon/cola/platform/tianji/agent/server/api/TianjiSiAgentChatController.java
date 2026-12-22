@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
@@ -196,14 +197,30 @@ public class TianjiSiAgentChatController {
     public void streamMessage(
             @PathVariable("chatId") @NotBlank @Size(max = 128) String chatId,
             @Valid @RequestBody SendChatMessageCommand command,
+            @RequestHeader(name = "Last-Event-ID", required = false) @Size(max = 64) String lastEventId,
             HttpServletResponse response) throws IOException {
         var actor = access.require(TianjiAgentPermissions.CHAT_SEND_MESSAGE_API).actor();
-        response.setStatus(HttpServletResponse.SC_OK);
-        response.setContentType(MediaType.TEXT_EVENT_STREAM_VALUE);
-        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.setHeader("Cache-Control", "no-store");
-        response.setHeader("X-Accel-Buffering", "no");
-        chatService.streamMessage(actor, chatId, command, response.getOutputStream());
+        chatService.streamMessage(actor, chatId, command, lastEventId, response, response.getOutputStream());
+    }
+
+    @Operation(operationId = "tianji.agent.chat.resumeRunStream",
+            summary = "Resume or tail an owned SI Agent chat run SSE stream from Last-Event-ID")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @PermissionResource(key = TianjiAgentPermissions.CHAT_RESUME_STREAM_API, type = ResourceType.API,
+            labelPage = "tianji.permissions", labelKey = "api.agent.chatResumeStream",
+            allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
+            oauthScopes = TianjiAgentPermissions.READ_SCOPE)
+    @RequiresPermissions(codes = TianjiAgentPermissions.READ)
+    @GetMapping(path = "/{chatId}/runs/{runId}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public void resumeRunStream(
+            @PathVariable("chatId") @NotBlank @Size(max = 128) String chatId,
+            @PathVariable("runId") @NotBlank @Size(max = 128) String runId,
+            @RequestHeader(name = "Last-Event-ID", required = false) @Size(max = 64) String lastEventId,
+            @RequestParam(name = "afterEventId", required = false) @Size(max = 64) String afterEventId,
+            HttpServletResponse response) throws IOException {
+        var actor = access.require(TianjiAgentPermissions.CHAT_RESUME_STREAM_API).actor();
+        String effectiveCursor = (lastEventId != null && !lastEventId.isBlank()) ? lastEventId : afterEventId;
+        chatService.resumeRunStream(actor, chatId, runId, effectiveCursor, response, response.getOutputStream());
     }
 
     @Operation(operationId = "tianji.agent.chat.cancelRun", summary = "Cancel an active SI Agent chat generation run")

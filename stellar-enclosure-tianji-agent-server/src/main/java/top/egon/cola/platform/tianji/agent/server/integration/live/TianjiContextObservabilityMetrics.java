@@ -205,6 +205,30 @@ public class TianjiContextObservabilityMetrics {
                 .increment();
     }
 
+    public void recordSseResume(long tenantId, String outcome) {
+        if (meterRegistry == null) {
+            return;
+        }
+        Counter.builder("tianji_sse_resume_total")
+                .description("Total Agent SSE stream resume requests by outcome")
+                .tag("tenant", Long.toString(tenantId))
+                .tag("outcome", safeTag(outcome))
+                .register(meterRegistry)
+                .increment();
+    }
+
+    public void recordSseProducerRun(long tenantId, String status) {
+        if (meterRegistry == null) {
+            return;
+        }
+        Counter.builder("tianji_sse_producer_runs_total")
+                .description("Total decoupled Virtual Thread Agent SSE producer lifecycle transitions")
+                .tag("tenant", Long.toString(tenantId))
+                .tag("status", safeTag(status))
+                .register(meterRegistry)
+                .increment();
+    }
+
     private static String safeTag(@Nullable String raw) {
         return (raw == null || raw.isBlank()) ? "unknown" : raw.trim();
     }
