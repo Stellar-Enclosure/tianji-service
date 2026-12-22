@@ -160,8 +160,8 @@ public class ProcessAutomationController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = RELEASE_PUBLISH_SCOPE)
     @RequiresPermissions(codes = RELEASE_PUBLISH)
-    @TianquanDataScope(menu = "tianji.page.processReleases", fallbackMenus = {"tianji.page.defs"},
-            action = "tianji:proc:publish", mode = TianquanDataScope.Mode.WRITE)
+    @TianquanDataScope(menu = "tianji.page.defs", action = "tianji:proc:publish",
+            mode = TianquanDataScope.Mode.WRITE)
     @PostMapping(path = RELEASES_PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<DraftPublicationVO> publishAutomationRelease(
             @Valid @RequestBody PublishProcessDraftCommand command, HttpServletRequest request) {

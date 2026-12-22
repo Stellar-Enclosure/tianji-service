@@ -83,8 +83,8 @@ public class ProcessController {
             allowedPrincipals = {PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE},
             oauthScopes = TianjiProcessPermissions.RELEASE_PUBLISH_SCOPE)
     @RequiresPermissions(codes = TianjiProcessPermissions.RELEASE_PUBLISH)
-    @TianquanDataScope(menu = "tianji.page.processReleases", fallbackMenus = {"tianji.page.defs"},
-            action = "tianji:proc:publish", mode = TianquanDataScope.Mode.WRITE)
+    @TianquanDataScope(menu = "tianji.page.defs", action = "tianji:proc:publish",
+            mode = TianquanDataScope.Mode.WRITE)
     @PostMapping(path = "/process-releases", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ProcessReleaseDTO> publish(@RequestBody PublishProcessReleaseCommand command) {
         var actor = access.require(TianjiProcessPermissions.RELEASE_PUBLISH_API);

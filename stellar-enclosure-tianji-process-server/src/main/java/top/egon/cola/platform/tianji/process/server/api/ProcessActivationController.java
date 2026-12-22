@@ -80,8 +80,8 @@ public class ProcessActivationController {
             labelKey = "api.automation.release.activate", allowedPrincipals = PermissionManifest.PrincipalType.USER,
             oauthScopes = {RELEASE_READ_SCOPE, RELEASE_ACTIVATE_SCOPE})
     @RequiresPermissions(codes = {RELEASE_READ, RELEASE_ACTIVATE})
-    @TianquanDataScope(menu = "tianji.page.processReleases", fallbackMenus = {"tianji.page.defs"},
-            action = "tianji:proc:publish", mode = TianquanDataScope.Mode.WRITE)
+    @TianquanDataScope(menu = "tianji.page.defs", action = "tianji:proc:publish",
+            mode = TianquanDataScope.Mode.WRITE)
     @PostMapping(path = PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<AutomationActivationDTO> activateAutomationRelease(
             @PathVariable("definitionKey") @Pattern(regexp = DEFINITION_KEY) String definitionKey,

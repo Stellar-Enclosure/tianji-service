@@ -424,6 +424,21 @@ class TianjiProcessDataScopeIntegrationTest {
                 .getAnnotation(TianquanDataScope.class));
     }
 
+    @Test
+    void releaseWriteActionsUseRegisteredDefinitionPage() {
+        for (Class<?> controller : List.of(ProcessController.class, ProcessActivationController.class,
+                ProcessAutomationController.class)) {
+            var writes = java.util.Arrays.stream(controller.getDeclaredMethods())
+                    .map(method -> method.getAnnotation(TianquanDataScope.class))
+                    .filter(scope -> scope != null && "tianji:proc:publish".equals(scope.action()))
+                    .toList();
+            assertEquals(1, writes.size(), controller.getSimpleName());
+            assertEquals("tianji.page.defs", writes.getFirst().menu());
+            assertEquals(TianquanDataScope.Mode.WRITE, writes.getFirst().mode());
+            assertEquals(0, writes.getFirst().fallbackMenus().length);
+        }
+    }
+
     @EnableWebMvc
     @EnableAspectJAutoProxy(proxyTargetClass = true)
     @Import({ProcessDraftController.class, ProcessTaxonomyController.class, ProcessControlController.class, ProcessApiErrors.class})
