@@ -6,6 +6,9 @@ spring:
       - org.redisson.spring.starter.RedissonAutoConfigurationV4
   main:
     web-application-type: ${SPRING_MAIN_WEB_APPLICATION_TYPE:none}
+  threads:
+    virtual:
+      enabled: ${SPRING_THREADS_VIRTUAL_ENABLED:true}
   sql:
     init:
       mode: never
