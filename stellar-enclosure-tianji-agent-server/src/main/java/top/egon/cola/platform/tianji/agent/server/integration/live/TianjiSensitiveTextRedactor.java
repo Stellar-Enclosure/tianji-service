@@ -36,11 +36,13 @@ public final class TianjiSensitiveTextRedactor {
     );
 
     private static final Pattern CN_ID_CARD = Pattern.compile(
-            "(?<![0-9A-Za-z])[1-9]\\d{5}(?:19|20)\\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\\d|3[01])\\d{3}[0-9Xx](?![0-9A-Za-z])");
+            "(?<![0-9A-Za-z])([1-9]\\d{2})\\d{11}(\\d{3}[0-9Xx])(?![0-9A-Za-z])");
     private static final Pattern CN_MOBILE = Pattern.compile(
-            "(?<![0-9A-Za-z])(?:\\+?86[-\\s]?)?1[3-9]\\d{9}(?![0-9A-Za-z])");
+            "(?<![0-9A-Za-z])((?:\\+?86[-\\s]?)?1[3-9]\\d)\\d{4}(\\d{4})(?![0-9A-Za-z])");
     private static final Pattern BANK_CARD = Pattern.compile(
-            "(?<![0-9A-Za-z])(?:62|4\\d|5[1-5])\\d{14,17}(?![0-9A-Za-z])");
+            "(?<![0-9A-Za-z])((?:62|4\\d|5[1-5])\\d{2})\\d{8,11}(\\d{4})(?![0-9A-Za-z])");
+    private static final Pattern INTERNAL_HOME_PATH = Pattern.compile(
+            "(/home/[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/)");
 
     private TianjiSensitiveTextRedactor() {
     }
@@ -55,6 +57,23 @@ public final class TianjiSensitiveTextRedactor {
         sanitized = URI_CREDENTIALS.matcher(sanitized).replaceAll("$1" + REDACTED_PLACEHOLDER + "$3");
         sanitized = KEY_VALUE_SECRET.matcher(sanitized).replaceAll("$1$2" + REDACTED_PLACEHOLDER + "$4");
         return sanitized;
+    }
+
+    public static String redactPii(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return raw == null ? "" : raw;
+        }
+        String sanitized = CN_ID_CARD.matcher(raw).replaceAll("$1***********$2");
+        sanitized = CN_MOBILE.matcher(sanitized).replaceAll("$1****$2");
+        sanitized = BANK_CARD.matcher(sanitized).replaceAll("$1********$2");
+        return sanitized;
+    }
+
+    public static String redactInternalPaths(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return raw == null ? "" : raw;
+        }
+        return INTERNAL_HOME_PATH.matcher(raw).replaceAll("/home/[user]/");
     }
 
     public static boolean containsSecretOrCredential(String text) {

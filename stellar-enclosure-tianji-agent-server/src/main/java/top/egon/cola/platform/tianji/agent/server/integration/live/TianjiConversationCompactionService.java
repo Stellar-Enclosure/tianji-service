@@ -76,6 +76,8 @@ public class TianjiConversationCompactionService implements DisposableBean {
     private final TianjiContextObservabilityMetrics metrics;
     private final ExecutorService asyncExecutor;
     private final Set<String> inFlightSessions = ConcurrentHashMap.newKeySet();
+    private final ConcurrentHashMap<String, CompactionBreakerState> sessionBreakers = new ConcurrentHashMap<>();
+    private final java.util.concurrent.atomic.AtomicLong totalAvoidedCalls = new java.util.concurrent.atomic.AtomicLong();
 
     public TianjiConversationCompactionService(
             TianshuSiCatalogHttpClient tianshuClient,
@@ -199,8 +201,9 @@ public class TianjiConversationCompactionService implements DisposableBean {
             return Optional.empty();
         }
         List<HistoryTurnVO> toCompact = new ArrayList<>(uncompacted.subList(0, uncompacted.size() - keepRecent));
-        RollingSummarySlotVO compactedSlot = runCompactionModel(
-                actor.tenantId(), agentKey, policy, prevSlot, toCompact, mode);
+        String breakerKey = sessionLockKey(actor, latest.chatId());
+        RollingSummarySlotVO compactedSlot = runCompactionModelWithBreaker(
+                breakerKey, actor.tenantId(), agentKey, policy, prevSlot, toCompact, mode, null);
         if (compactedSlot == null || compactedSlot.summaryText().isBlank()) {
             return Optional.empty();
         }
@@ -220,15 +223,26 @@ public class TianjiConversationCompactionService implements DisposableBean {
             @Nullable String chatId,
             String agentKey,
             TianjiContextPolicyVO policy) {
+        return buildSyncFallback(actor, chatId, agentKey, policy, null);
+    }
+
+    public SyncCompactionFallback buildSyncFallback(
+            TrustedAgentActor actor,
+            @Nullable String chatId,
+            String agentKey,
+            TianjiContextPolicyVO policy,
+            @Nullable TianjiObservedRun observation) {
         if (policy == null || !policy.compaction().enabled()) {
             return null;
         }
+        String effectiveChat = (chatId == null || chatId.isBlank()) ? "chat-ephemeral" : chatId.trim();
+        String breakerKey = sessionLockKey(actor, effectiveChat);
         return (previousSummary, turnsToCompact) -> {
             if (turnsToCompact == null || turnsToCompact.isEmpty()) {
                 return null;
             }
-            RollingSummarySlotVO slot = runCompactionModel(
-                    actor.tenantId(), agentKey, policy, previousSummary, turnsToCompact, "sync");
+            RollingSummarySlotVO slot = runCompactionModelWithBreaker(
+                    breakerKey, actor.tenantId(), agentKey, policy, previousSummary, turnsToCompact, "sync", observation);
             if (slot == null || slot.summaryText().isBlank()) {
                 return null;
             }
@@ -245,6 +259,100 @@ public class TianjiConversationCompactionService implements DisposableBean {
             }
             return slot;
         };
+    }
+
+    public long totalAvoidedCompactionCalls() {
+        return totalAvoidedCalls.get();
+    }
+
+    public int consecutiveCompactionFailures(TrustedAgentActor actor, String chatId) {
+        CompactionBreakerState state = sessionBreakers.get(sessionLockKey(actor, chatId));
+        return state == null ? 0 : state.consecutiveFailures;
+    }
+
+    @Nullable
+    private RollingSummarySlotVO runCompactionModelWithBreaker(
+            String breakerKey,
+            long tenantId,
+            String agentKey,
+            TianjiContextPolicyVO policy,
+            @Nullable RollingSummarySlotVO previousSummary,
+            List<HistoryTurnVO> turnsToCompact,
+            String mode,
+            @Nullable TianjiObservedRun observation) {
+        int threshold = Math.max(1, properties.getSecurity().getCompactionMaxConsecutiveFailures());
+        Duration cooldown = properties.getSecurity().getCompactionBreakerCooldown();
+        if (cooldown == null || cooldown.isNegative() || cooldown.isZero()) {
+            cooldown = Duration.ofMinutes(10);
+        }
+        Instant now = Instant.now();
+        CompactionBreakerState state = sessionBreakers.computeIfAbsent(breakerKey, ignored -> new CompactionBreakerState());
+        synchronized (state) {
+            if (state.openedAt != null) {
+                if (now.isBefore(state.openedAt.plus(cooldown))) {
+                    long avoided = totalAvoidedCalls.incrementAndGet();
+                    state.avoidedCalls++;
+                    log.warn("AutoCompact circuit breaker open key={} mode={} failures={} avoidedSession={} avoidedTotal={}",
+                            breakerKey, mode, state.consecutiveFailures, state.avoidedCalls, avoided);
+                    if (observation != null) {
+                        observation.circuitBreaker("autocompact_circuit_breaker", "COMPACTION_CIRCUIT_OPEN", Map.of(
+                                "mode", mode,
+                                "consecutiveFailures", state.consecutiveFailures,
+                                "threshold", threshold,
+                                "avoidedCalls", state.avoidedCalls,
+                                "message", "Skipped compaction LLM call because AutoCompact circuit breaker is open"));
+                    }
+                    return null;
+                }
+                // Half-open probe after cooldown
+                state.openedAt = null;
+            }
+        }
+        try {
+            RollingSummarySlotVO result = runCompactionModel(tenantId, agentKey, policy, previousSummary, turnsToCompact, mode);
+            if (result != null && !result.summaryText().isBlank()) {
+                synchronized (state) {
+                    state.consecutiveFailures = 0;
+                    state.openedAt = null;
+                }
+                return result;
+            }
+            recordCompactionFailure(breakerKey, state, threshold, mode, "EMPTY_COMPACTION_SUMMARY", observation);
+            return null;
+        } catch (RuntimeException ex) {
+            recordCompactionFailure(breakerKey, state, threshold, mode, ex.getClass().getSimpleName(), observation);
+            return null;
+        }
+    }
+
+    private void recordCompactionFailure(
+            String breakerKey,
+            CompactionBreakerState state,
+            int threshold,
+            String mode,
+            String reason,
+            @Nullable TianjiObservedRun observation) {
+        int failures;
+        boolean trippedNow = false;
+        synchronized (state) {
+            failures = ++state.consecutiveFailures;
+            if (failures >= threshold && state.openedAt == null) {
+                state.openedAt = Instant.now();
+                trippedNow = true;
+            }
+        }
+        if (trippedNow) {
+            log.warn("AutoCompact circuit breaker tripped key={} mode={} failures={} threshold={} reason={}",
+                    breakerKey, mode, failures, threshold, reason);
+            if (observation != null) {
+                observation.circuitBreaker("autocompact_circuit_breaker", "COMPACTION_CIRCUIT_OPEN", Map.of(
+                        "mode", mode,
+                        "consecutiveFailures", failures,
+                        "threshold", threshold,
+                        "reason", reason,
+                        "message", "Tripped AutoCompact circuit breaker after " + failures + " consecutive failures"));
+            }
+        }
     }
 
     @Nullable
@@ -406,5 +514,11 @@ public class TianjiConversationCompactionService implements DisposableBean {
     }
 
     private record PromptTemplateVO(String promptText, String promptRef) {
+    }
+
+    private static final class CompactionBreakerState {
+        int consecutiveFailures;
+        Instant openedAt;
+        int avoidedCalls;
     }
 }

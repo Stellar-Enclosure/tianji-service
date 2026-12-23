@@ -112,6 +112,7 @@ public class TianjiSiAgentFlowExecutionService {
     @Nullable
     private final TianjiTurnContextService turnContextService;
     private final TianjiContextObservabilityMetrics contextMetrics;
+    private final TianjiAgentSecurityGuard securityGuard;
     @Nullable
     private volatile TianjiConversationCompactionService compactionService;
     @Nullable
@@ -210,6 +211,7 @@ public class TianjiSiAgentFlowExecutionService {
         this.contextAssembler = contextAssembler != null ? contextAssembler : new TianjiTurnContextAssembler(this.objectMapper);
         this.turnContextService = turnContextService;
         this.contextMetrics = contextMetrics != null ? contextMetrics : TianjiContextObservabilityMetrics.noop();
+        this.securityGuard = new TianjiAgentSecurityGuard(this.properties.getSecurity(), this.objectMapper);
         this.mcpHttpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(5))
                 .followRedirects(HttpClient.Redirect.NEVER)
@@ -411,6 +413,66 @@ public class TianjiSiAgentFlowExecutionService {
                     resolved.agent().displayName(),
                     resolved.agent().version(),
                     delegationContext.depth());
+
+            // Defense-in-depth Layer 1: inspect user input for high-risk prompt-injection / encoded bypass.
+            TianjiAgentSecurityGuard.GuardDecision inputDecision = securityGuard.inspectUserInput(command.prompt());
+            if (inputDecision.flagged()) {
+                if (observation != null) {
+                    Map<String, Object> details = new LinkedHashMap<>();
+                    details.put("category", inputDecision.category());
+                    details.put("ruleId", inputDecision.ruleId());
+                    details.put("severity", inputDecision.severity());
+                    details.put("blocked", inputDecision.blocked());
+                    details.put("message", inputDecision.message());
+                    observation.guard(
+                            "input_prompt_injection",
+                            inputDecision.blocked() ? "REJECTED" : "SUCCEEDED",
+                            inputDecision.blocked() ? "PROMPT_INJECTION_BLOCKED" : "PROMPT_INJECTION_WARN",
+                            details);
+                }
+                if (inputDecision.blocked()) {
+                    String refusal = "安全策略已拦截该请求：检测到潜在提示词注入风险（" + inputDecision.ruleId() + "）。请调整输入后重试。";
+                    if (delegationContext.depth() == 0) {
+                        emitDeltaChunks(refusal, observer);
+                    }
+                    long durationMs = System.currentTimeMillis() - startMs;
+                    if (claimed != null && ledger != null) {
+                        ledger.finish(actor, claimed.lease(), claimed.run().revision(), new AgentExecutionResult(
+                                runId,
+                                AgentRunStatusEnum.FAILED,
+                                Map.of("answer", refusal, "guardRuleId", inputDecision.ruleId()),
+                                null,
+                                "v1",
+                                new AgentUsageDTO(AgentUsageKindEnum.UNKNOWN, null, null, null, null, null, null),
+                                null,
+                                "PROMPT_INJECTION_BLOCKED"
+                        ));
+                    }
+                    return new SiAgentInteractiveExecutionResultVO(
+                            runId,
+                            delegationContext.parentRunId(),
+                            delegationContext.depth(),
+                            "REJECTED",
+                            resolved.agent().resourceKey(),
+                            resolved.agent().displayName(),
+                            resolved.agent().version(),
+                            resolved.agent().contentSha256(),
+                            modelName,
+                            "agent-flow-adk",
+                            refusal,
+                            List.of(),
+                            List.of(),
+                            List.of(),
+                            null,
+                            List.of(),
+                            List.of(),
+                            new TokenUsageVO(0L, 0L, 0L),
+                            durationMs,
+                            null,
+                            List.of()
+                    );
+                }
+            }
 
             // Isolated tool assembly: child sub-agents only receive their explicitly declared tools,
             // while root interactive runs (depth == 0) also attach user-visible V2 capabilities.
@@ -652,7 +714,12 @@ public class TianjiSiAgentFlowExecutionService {
                             .timeout(Duration.ofMillis(remaining)).block();
                     requireRagAccess(ragTool);
                     if (initial != null && !initial.isBlank()) {
-                        prefetchedEvidences.add(new EvidenceSlotVO("yaoguang-prefetch-" + runId, "1", initial, null, 0));
+                        prefetchedEvidences.add(new EvidenceSlotVO(
+                                "yaoguang-prefetch-" + runId,
+                                "1",
+                                TianjiAgentSecurityGuard.escapeUntrustedDelimiters(initial),
+                                null,
+                                0));
                     }
                     if ("WORKFLOW".equals(ragPolicy.orchestrationMode()))
                         systemInstruction += "\nUse the supplied evidence once. Identify unsupported parts explicitly.";
@@ -709,7 +776,8 @@ public class TianjiSiAgentFlowExecutionService {
                             actor,
                             command.chatId(),
                             resolved.agent().resourceKey(),
-                            contextPolicy);
+                            contextPolicy,
+                            observation);
             AssembledTurnContextVO assembled;
             try {
                 assembled = contextMetrics.inSpan(
@@ -756,6 +824,8 @@ public class TianjiSiAgentFlowExecutionService {
                 throw budgetEx;
             }
 
+            TianjiAgentSecurityGuard.LoopCircuitBreaker loopBreaker = securityGuard.newLoopCircuitBreaker();
+            tools.replaceAll(tool -> securityGuard.guardTool(tool, observation, loopBreaker));
             if (observation != null) {
                 Map<String, Object> metadata = new LinkedHashMap<>();
                 metadata.put("ledgerRunId", runId);
@@ -946,7 +1016,16 @@ public class TianjiSiAgentFlowExecutionService {
             if (observer.isCancelled()) throw new java.util.concurrent.CancellationException("Agent turn cancelled");
             var delivery = delegationContext.depth() == 0 ? normalizeRagCitations(answer, evidence)
                     : new CitationDeliveryVO(answer, evidence);
-            answer = delivery.answer();
+            TianjiAgentSecurityGuard.OutputSanitizationResult sanitizedOutput =
+                    securityGuard.sanitizeFinalAnswer(delivery.answer());
+            answer = sanitizedOutput.sanitized();
+            if (sanitizedOutput.modified() && observation != null) {
+                observation.guard(
+                        "output_sensitive_redaction",
+                        "SUCCEEDED",
+                        sanitizedOutput.ruleId(),
+                        Map.of("ruleId", sanitizedOutput.ruleId(), "message", "Redacted sensitive content from final output"));
+            }
             List<YaoguangHitVO> citations = delivery.citations();
             if (delegationContext.depth() == 0) {
                 if (!answer.isEmpty() && !runChatModel.streamedLiveInFinalCall()) {

@@ -112,6 +112,28 @@ public class TianjiIntegratedRuntimeProperties {
      */
     private StreamWalProperties streamWal = new StreamWalProperties();
 
+    /**
+     * Runtime defense-in-depth security guard & circuit-breaker settings.
+     */
+    private SecurityGuardProperties security = new SecurityGuardProperties();
+
+    @Data
+    public static class SecurityGuardProperties {
+        private boolean enabled = true;
+        private boolean inputInjectionGuardEnabled = true;
+        private boolean blockOnHighRiskInjection = true;
+        private boolean toolArgumentGuardEnabled = true;
+        private boolean blockSecretExfiltrationInTools = true;
+        private boolean outputSecretRedactionEnabled = true;
+        private boolean outputPiiRedactionEnabled = false;
+        private boolean killSwitchEnabled = false;
+        private List<String> blockedTools = List.of();
+        private int compactionMaxConsecutiveFailures = 3;
+        private Duration compactionBreakerCooldown = Duration.ofMinutes(10);
+        private int toolMaxRepeatedCalls = 3;
+        private int toolMaxConsecutiveFailures = 5;
+    }
+
     @Data
     public static class StreamWalProperties {
         private boolean redisEnabled = false;

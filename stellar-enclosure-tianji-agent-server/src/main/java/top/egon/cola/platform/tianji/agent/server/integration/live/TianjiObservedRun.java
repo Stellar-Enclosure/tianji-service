@@ -25,6 +25,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
@@ -42,6 +43,7 @@ final class TianjiObservedRun {
     private final String parentTool;
     private final long start = System.nanoTime();
     private final AtomicLong sequence = new AtomicLong();
+    private final AtomicInteger modelStep = new AtomicInteger();
     private final AtomicBoolean closed = new AtomicBoolean();
     // This binding only associates the local callback's SSE receipt with its actual synchronous invocation.
     private final ScopedValue<ToolCall> currentTool = ScopedValue.newInstance();
@@ -78,6 +80,18 @@ final class TianjiObservedRun {
 
     void point(String kind, String name, Map<String, ?> content) {
         service.emit(event(kind, "POINT", name, "SUCCEEDED", null, currentToolId()), content);
+    }
+
+    void guard(String name, String status, @Nullable String errorCode, Map<String, ?> content) {
+        var node = event("GUARD", "POINT", name, status, null, currentToolId());
+        if (errorCode != null) node.put("errorCode", errorCode);
+        service.emit(node, content == null ? Map.of() : content);
+    }
+
+    void circuitBreaker(String name, String errorCode, Map<String, ?> content) {
+        var node = event("CIRCUIT_BREAKER", "POINT", name, "REJECTED", null, currentToolId());
+        if (errorCode != null) node.put("errorCode", errorCode);
+        service.emit(node, content == null ? Map.of() : content);
     }
 
     void finish(String status, String answer, @Nullable String code) {
@@ -117,6 +131,7 @@ final class TianjiObservedRun {
 
     final class ModelCall {
         private final String callId = UUID.randomUUID().toString();
+        private final int stepIndex = modelStep.incrementAndGet();
         private final String name = model == null ? "model" : model;
         private final long started = System.nanoTime();
         private final StringBuilder response = new StringBuilder();
@@ -145,7 +160,9 @@ final class TianjiObservedRun {
                 }
                 messages.add(data);
             }
-            service.emit(event("MODEL", "START", name, "RUNNING", callId, parentTool), Map.of("messages", messages));
+            var startNode = event("MODEL", "START", name, "RUNNING", callId, parentTool);
+            startNode.put("stepIndex", stepIndex);
+            service.emit(startNode, Map.of("messages", messages));
         }
 
         synchronized void result(ChatResponse value) {
@@ -180,6 +197,8 @@ final class TianjiObservedRun {
             if (!finished.compareAndSet(false, true)) return;
             var node = event("MODEL", "END", name, status, callId, parentTool);
             node.put("durationMs", elapsed(started));
+            node.put("stepIndex", stepIndex);
+            if (firstChunk != null && firstChunk >= 0) node.put("ttftMs", firstChunk);
             if (inputTokens != null && inputTokens >= 0) node.put("inputTokens", inputTokens);
             if (outputTokens != null && outputTokens >= 0) node.put("outputTokens", outputTokens);
             if (totalTokens != null && totalTokens >= 0) node.put("totalTokens", totalTokens);
