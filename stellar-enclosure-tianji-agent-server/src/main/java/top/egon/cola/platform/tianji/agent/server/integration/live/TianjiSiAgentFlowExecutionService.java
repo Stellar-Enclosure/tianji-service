@@ -113,6 +113,8 @@ public class TianjiSiAgentFlowExecutionService {
     private final TianjiTurnContextService turnContextService;
     private final TianjiContextObservabilityMetrics contextMetrics;
     private final TianjiAgentSecurityGuard securityGuard;
+    private final TianjiIntentAndSecurityClassifier intentClassifier;
+    private volatile TianjiDynamicSecurityPolicyService dynamicSecurityPolicyService;
     @Nullable
     private volatile TianjiConversationCompactionService compactionService;
     @Nullable
@@ -212,6 +214,9 @@ public class TianjiSiAgentFlowExecutionService {
         this.turnContextService = turnContextService;
         this.contextMetrics = contextMetrics != null ? contextMetrics : TianjiContextObservabilityMetrics.noop();
         this.securityGuard = new TianjiAgentSecurityGuard(this.properties.getSecurity(), this.objectMapper);
+        this.intentClassifier = new TianjiIntentAndSecurityClassifier(this.yuhengChatModel, this.objectMapper);
+        this.dynamicSecurityPolicyService = new TianjiDynamicSecurityPolicyService(
+                this.properties.getSecurity(), this.objectMapper, null);
         this.mcpHttpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(5))
                 .followRedirects(HttpClient.Redirect.NEVER)
@@ -227,6 +232,14 @@ public class TianjiSiAgentFlowExecutionService {
     public TianjiSiAgentFlowExecutionService withLiveMemoryService(
             @Nullable TianjiLiveMemoryService liveMemoryService) {
         this.liveMemoryService = liveMemoryService;
+        return this;
+    }
+
+    public TianjiSiAgentFlowExecutionService withDynamicSecurityPolicyService(
+            @Nullable TianjiDynamicSecurityPolicyService dynamicSecurityPolicyService) {
+        if (dynamicSecurityPolicyService != null) {
+            this.dynamicSecurityPolicyService = dynamicSecurityPolicyService;
+        }
         return this;
     }
 
@@ -414,15 +427,27 @@ public class TianjiSiAgentFlowExecutionService {
                     resolved.agent().version(),
                     delegationContext.depth());
 
-            // Defense-in-depth Layer 1: inspect user input for high-risk prompt-injection / encoded bypass.
-            TianjiAgentSecurityGuard.GuardDecision inputDecision = securityGuard.inspectUserInput(command.prompt());
+            // Resolve live per-tenant security & intent policy (Redis hot-reload with 5s TTL + static fallback).
+            final String activeAgentKey = resolved.agent().resourceKey();
+            final TianjiDynamicSecurityPolicyService.EffectiveSecurityPolicy effectivePolicy =
+                    dynamicSecurityPolicyService.resolveForTenant(actor.tenantId());
+
+            // Defense-in-depth Layer 1: inspect user input for high-risk prompt-injection, Unicode obfuscation,
+            // custom policy patterns, and encoded Base64 bypasses.
+            TianjiAgentSecurityGuard.GuardDecision inputDecision =
+                    securityGuard.inspectUserInput(command.prompt(), effectivePolicy);
             if (inputDecision.flagged()) {
+                contextMetrics.recordSecurityGuard(
+                        actor.tenantId(), activeAgentKey, "input_prompt_injection",
+                        inputDecision.category(), inputDecision.ruleId(),
+                        inputDecision.blocked() ? "BLOCKED" : "WARNED");
                 if (observation != null) {
                     Map<String, Object> details = new LinkedHashMap<>();
                     details.put("category", inputDecision.category());
                     details.put("ruleId", inputDecision.ruleId());
                     details.put("severity", inputDecision.severity());
                     details.put("blocked", inputDecision.blocked());
+                    details.put("policyVersion", effectivePolicy.policyVersion());
                     details.put("message", inputDecision.message());
                     observation.guard(
                             "input_prompt_injection",
@@ -436,6 +461,7 @@ public class TianjiSiAgentFlowExecutionService {
                         emitDeltaChunks(refusal, observer);
                     }
                     long durationMs = System.currentTimeMillis() - startMs;
+                    contextMetrics.recordAgentRunOutcome(actor.tenantId(), activeAgentKey, "REJECTED", durationMs);
                     if (claimed != null && ledger != null) {
                         ledger.finish(actor, claimed.lease(), claimed.run().revision(), new AgentExecutionResult(
                                 runId,
@@ -453,7 +479,7 @@ public class TianjiSiAgentFlowExecutionService {
                             delegationContext.parentRunId(),
                             delegationContext.depth(),
                             "REJECTED",
-                            resolved.agent().resourceKey(),
+                            activeAgentKey,
                             resolved.agent().displayName(),
                             resolved.agent().version(),
                             resolved.agent().contentSha256(),
@@ -472,6 +498,83 @@ public class TianjiSiAgentFlowExecutionService {
                             List.of()
                     );
                 }
+            }
+
+            // Defense-in-depth Layer 1.5: hybrid business-intent & semantic risk classification (heuristic + bounded LLM).
+            TianjiIntentAndSecurityClassifier.IntentAssessment intentAssessment =
+                    delegationContext.depth() == 0
+                            ? intentClassifier.classify(
+                                    command.prompt(), command.history(), activeAgentKey, modelName, effectivePolicy)
+                            : TianjiIntentAndSecurityClassifier.IntentAssessment.benignDefault(0L);
+            if (delegationContext.depth() == 0 && effectivePolicy.enabled()) {
+                contextMetrics.recordIntentClassification(
+                        actor.tenantId(),
+                        activeAgentKey,
+                        intentAssessment.intent().name(),
+                        intentAssessment.riskLevel().name(),
+                        intentAssessment.action().name(),
+                        intentAssessment.stage(),
+                        intentAssessment.latencyMs());
+            }
+            if (intentAssessment.action() == TianjiIntentAndSecurityClassifier.EnforcementAction.BLOCK) {
+                contextMetrics.recordSecurityGuard(
+                        actor.tenantId(), activeAgentKey, "semantic_intent_guard",
+                        intentAssessment.attackType(), "SEMANTIC_" + intentAssessment.attackType(), "BLOCKED");
+                if (observation != null) {
+                    observation.intent(
+                            intentAssessment.intent().name(),
+                            "REJECTED",
+                            "SEMANTIC_INTENT_BLOCKED",
+                            intentAssessment.toObservationContent(List.of(), false));
+                    observation.guard(
+                            "semantic_intent_guard",
+                            "REJECTED",
+                            "SEMANTIC_INTENT_BLOCKED",
+                            intentAssessment.toObservationContent(List.of(), false));
+                }
+                String refusal = "安全策略已拦截该请求：意图识别判定存在高风险安全意图（"
+                        + intentAssessment.attackType() + "）。请调整输入后重试。";
+                if (delegationContext.depth() == 0) {
+                    emitDeltaChunks(refusal, observer);
+                }
+                long durationMs = System.currentTimeMillis() - startMs;
+                contextMetrics.recordAgentRunOutcome(actor.tenantId(), activeAgentKey, "REJECTED", durationMs);
+                if (claimed != null && ledger != null) {
+                    ledger.finish(actor, claimed.lease(), claimed.run().revision(), new AgentExecutionResult(
+                            runId,
+                            AgentRunStatusEnum.FAILED,
+                            Map.of("answer", refusal, "intent", intentAssessment.intent().name(),
+                                    "attackType", intentAssessment.attackType()),
+                            null,
+                            "v1",
+                            new AgentUsageDTO(AgentUsageKindEnum.UNKNOWN, null, null, null, null, null, null),
+                            null,
+                            "SEMANTIC_INTENT_BLOCKED"
+                    ));
+                }
+                return new SiAgentInteractiveExecutionResultVO(
+                        runId,
+                        delegationContext.parentRunId(),
+                        delegationContext.depth(),
+                        "REJECTED",
+                        activeAgentKey,
+                        resolved.agent().displayName(),
+                        resolved.agent().version(),
+                        resolved.agent().contentSha256(),
+                        modelName,
+                        "agent-flow-adk",
+                        refusal,
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        null,
+                        List.of(),
+                        List.of(),
+                        new TokenUsageVO(0L, 0L, 0L),
+                        durationMs,
+                        null,
+                        List.of()
+                );
             }
 
             // Isolated tool assembly: child sub-agents only receive their explicitly declared tools,
@@ -766,6 +869,39 @@ public class TianjiSiAgentFlowExecutionService {
                             memoryPolicy)
                     : List.of();
 
+            // Apply least-privilege tool pruning / read-only downgrade driven by intent assessment & live killswitch
+            // BEFORE context assembly so pruned tools never enter the LLM's tool definitions or token budget.
+            TianjiIntentAndSecurityClassifier.ToolPruningResult pruningResult =
+                    intentClassifier.applyToolPolicy(tools, intentAssessment, effectivePolicy, activeAgentKey);
+            if (!pruningResult.prunedToolNames().isEmpty()) {
+                tools.clear();
+                tools.addAll(pruningResult.keptTools());
+                if (pruningResult.downgradedToReadOnly()) {
+                    contextMetrics.recordSecurityGuard(
+                            actor.tenantId(), activeAgentKey, "semantic_intent_downgrade",
+                            effectivePolicy.isKillSwitchActiveFor(activeAgentKey) ? "KILLSWITCH" : "RISK_DOWNGRADE",
+                            effectivePolicy.isKillSwitchActiveFor(activeAgentKey) ? "GUARD_KILLSWITCH_ACTIVE" : "INTENT_DOWNGRADE_READ_ONLY",
+                            "DOWNGRADED");
+                    if (observation != null) {
+                        observation.guard(
+                                "semantic_intent_downgrade",
+                                "SUCCEEDED",
+                                effectivePolicy.isKillSwitchActiveFor(activeAgentKey)
+                                        ? "GUARD_KILLSWITCH_ACTIVE" : "INTENT_DOWNGRADE_READ_ONLY",
+                                intentAssessment.toObservationContent(pruningResult.prunedToolNames(), true));
+                    }
+                }
+            }
+            if (delegationContext.depth() == 0 && effectivePolicy.enabled() && observation != null) {
+                observation.intent(
+                        intentAssessment.intent().name(),
+                        "SUCCEEDED",
+                        intentAssessment.riskLevel() == TianjiIntentAndSecurityClassifier.RiskLevel.MEDIUM
+                                ? "INTENT_RISK_MEDIUM" : null,
+                        intentAssessment.toObservationContent(
+                                pruningResult.prunedToolNames(), pruningResult.downgradedToReadOnly()));
+            }
+
             String sanitizedAgentName = sanitizeAdkName(resolved.agent().resourceKey());
             final String staticZ0Instruction = systemInstruction;
             final List<ToolCallback> toolsForAssembly = List.copyOf(tools);
@@ -824,8 +960,10 @@ public class TianjiSiAgentFlowExecutionService {
                 throw budgetEx;
             }
 
-            TianjiAgentSecurityGuard.LoopCircuitBreaker loopBreaker = securityGuard.newLoopCircuitBreaker();
-            tools.replaceAll(tool -> securityGuard.guardTool(tool, observation, loopBreaker));
+            TianjiAgentSecurityGuard.LoopCircuitBreaker loopBreaker =
+                    securityGuard.newLoopCircuitBreaker(effectivePolicy);
+            tools.replaceAll(tool -> securityGuard.guardTool(
+                    tool, activeAgentKey, effectivePolicy, observation, loopBreaker, contextMetrics, actor.tenantId()));
             if (observation != null) {
                 Map<String, Object> metadata = new LinkedHashMap<>();
                 metadata.put("ledgerRunId", runId);
@@ -1017,14 +1155,19 @@ public class TianjiSiAgentFlowExecutionService {
             var delivery = delegationContext.depth() == 0 ? normalizeRagCitations(answer, evidence)
                     : new CitationDeliveryVO(answer, evidence);
             TianjiAgentSecurityGuard.OutputSanitizationResult sanitizedOutput =
-                    securityGuard.sanitizeFinalAnswer(delivery.answer());
+                    securityGuard.sanitizeFinalAnswer(delivery.answer(), effectivePolicy);
             answer = sanitizedOutput.sanitized();
-            if (sanitizedOutput.modified() && observation != null) {
-                observation.guard(
-                        "output_sensitive_redaction",
-                        "SUCCEEDED",
-                        sanitizedOutput.ruleId(),
-                        Map.of("ruleId", sanitizedOutput.ruleId(), "message", "Redacted sensitive content from final output"));
+            if (sanitizedOutput.modified()) {
+                contextMetrics.recordSecurityGuard(
+                        actor.tenantId(), activeAgentKey, "output_sensitive_redaction",
+                        "OUTPUT_REDACTION", sanitizedOutput.ruleId(), "REDACTED");
+                if (observation != null) {
+                    observation.guard(
+                            "output_sensitive_redaction",
+                            "SUCCEEDED",
+                            sanitizedOutput.ruleId(),
+                            Map.of("ruleId", sanitizedOutput.ruleId(), "message", "Redacted sensitive content from final output"));
+                }
             }
             List<YaoguangHitVO> citations = delivery.citations();
             if (delegationContext.depth() == 0) {
@@ -1045,6 +1188,7 @@ public class TianjiSiAgentFlowExecutionService {
             AgentUsageDTO usage = tokens.toUsageDto();
             AgentRunStatusEnum outcome = observer.isCancelled()
                     ? AgentRunStatusEnum.CANCELLED : AgentRunStatusEnum.COMPLETED;
+            contextMetrics.recordAgentRunOutcome(actor.tenantId(), activeAgentKey, outcome.name(), durationMs);
 
             if (claimed != null && ledger != null) {
                 ledger.finish(actor, claimed.lease(), claimed.run().revision(), new AgentExecutionResult(

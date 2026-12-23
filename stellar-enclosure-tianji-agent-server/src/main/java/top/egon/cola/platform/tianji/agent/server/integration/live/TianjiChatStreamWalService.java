@@ -82,6 +82,8 @@ public class TianjiChatStreamWalService implements DisposableBean {
     private final WalBackend backend;
     @Nullable
     private final RedissonClient ownedRedisson;
+    @Nullable
+    private final RedissonClient sharedRedisson;
 
     public TianjiChatStreamWalService(
             TianjiIntegratedRuntimeProperties properties,
@@ -92,12 +94,14 @@ public class TianjiChatStreamWalService implements DisposableBean {
         if (this.config.isRedisEnabled()) {
             RedissonClient client = createDedicatedRedisson(this.config);
             this.ownedRedisson = client;
+            this.sharedRedisson = client;
             this.backend = new RedissonWalBackend(client, this.config.getTtl(), this.config.getMaxEntries());
             log.info("Initialized TianjiChatStreamWalService in REDIS mode (cluster={}, ssl={}, host={}:{}, ttl={})",
                     this.config.isCluster(), this.config.isSsl(), this.config.getHost(),
                     this.config.getPort(), this.config.getTtl());
         } else {
             this.ownedRedisson = null;
+            this.sharedRedisson = null;
             this.backend = new InMemoryWalBackend(this.config.getTtl(), this.config.getMaxEntries());
             log.info("Initialized TianjiChatStreamWalService in IN_MEMORY mode (ttl={})", this.config.getTtl());
         }
@@ -110,10 +114,16 @@ public class TianjiChatStreamWalService implements DisposableBean {
         this.config = Objects.requireNonNull(config, "config");
         this.metrics = metrics == null ? TianjiContextObservabilityMetrics.noop() : metrics;
         this.ownedRedisson = null;
+        this.sharedRedisson = Objects.requireNonNull(externalRedisson, "externalRedisson");
         this.backend = new RedissonWalBackend(
-                Objects.requireNonNull(externalRedisson, "externalRedisson"),
+                this.sharedRedisson,
                 config.getTtl(),
                 config.getMaxEntries());
+    }
+
+    @Nullable
+    RedissonClient sharedRedissonClient() {
+        return sharedRedisson;
     }
 
     @Override

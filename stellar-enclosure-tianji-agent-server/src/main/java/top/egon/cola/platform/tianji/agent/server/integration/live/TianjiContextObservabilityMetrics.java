@@ -229,6 +229,107 @@ public class TianjiContextObservabilityMetrics {
                 .increment();
     }
 
+    public void recordIntentClassification(
+            long tenantId,
+            String agentKey,
+            String intent,
+            String riskLevel,
+            String action,
+            String stage,
+            long latencyMs) {
+        if (meterRegistry == null) {
+            return;
+        }
+        Counter.builder("tianji_agent_intent_total")
+                .description("Total Agent user-intent and semantic risk classifications")
+                .tag("tenant", Long.toString(tenantId))
+                .tag("agent_key", safeTag(agentKey))
+                .tag("intent", safeTag(intent))
+                .tag("risk_level", safeTag(riskLevel))
+                .tag("action", safeTag(action))
+                .tag("stage", safeTag(stage))
+                .register(meterRegistry)
+                .increment();
+        if (latencyMs >= 0) {
+            meterRegistry.timer("tianji_agent_intent_latency_seconds",
+                            "tenant", Long.toString(tenantId),
+                            "agent_key", safeTag(agentKey),
+                            "stage", safeTag(stage))
+                    .record(latencyMs, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    public void recordSecurityGuard(
+            long tenantId,
+            String agentKey,
+            String guardName,
+            String category,
+            String ruleId,
+            String action) {
+        if (meterRegistry == null) {
+            return;
+        }
+        Counter.builder("tianji_agent_security_guard_total")
+                .description("Total Agent runtime security guard triggers by layer, category, rule, and action")
+                .tag("tenant", Long.toString(tenantId))
+                .tag("agent_key", safeTag(agentKey))
+                .tag("guard_name", safeTag(guardName))
+                .tag("category", safeTag(category))
+                .tag("rule_id", safeTag(ruleId))
+                .tag("action", safeTag(action))
+                .register(meterRegistry)
+                .increment();
+    }
+
+    public void recordCircuitBreakerTrip(
+            long tenantId,
+            String agentKey,
+            String breakerName,
+            String ruleId) {
+        if (meterRegistry == null) {
+            return;
+        }
+        Counter.builder("tianji_agent_circuit_breaker_total")
+                .description("Total Agent tool-loop, failure, and compaction circuit-breaker trips")
+                .tag("tenant", Long.toString(tenantId))
+                .tag("agent_key", safeTag(agentKey))
+                .tag("breaker_name", safeTag(breakerName))
+                .tag("rule_id", safeTag(ruleId))
+                .register(meterRegistry)
+                .increment();
+    }
+
+    public void recordAgentRunOutcome(long tenantId, String agentKey, String status, long durationMs) {
+        if (meterRegistry == null) {
+            return;
+        }
+        Counter.builder("tianji_agent_run_total")
+                .description("Total Agent executions by final status")
+                .tag("tenant", Long.toString(tenantId))
+                .tag("agent_key", safeTag(agentKey))
+                .tag("status", safeTag(status))
+                .register(meterRegistry)
+                .increment();
+        if (durationMs >= 0) {
+            meterRegistry.timer("tianji_agent_run_duration_seconds",
+                            "tenant", Long.toString(tenantId),
+                            "agent_key", safeTag(agentKey),
+                            "status", safeTag(status))
+                    .record(durationMs, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    public void recordModelTtft(long tenantId, String agentKey, String modelAlias, long ttftMs) {
+        if (meterRegistry == null || ttftMs < 0) {
+            return;
+        }
+        meterRegistry.timer("tianji_agent_model_ttft_seconds",
+                        "tenant", Long.toString(tenantId),
+                        "agent_key", safeTag(agentKey),
+                        "model_alias", safeTag(modelAlias))
+                .record(ttftMs, TimeUnit.MILLISECONDS);
+    }
+
     private static String safeTag(@Nullable String raw) {
         return (raw == null || raw.isBlank()) ? "unknown" : raw.trim();
     }

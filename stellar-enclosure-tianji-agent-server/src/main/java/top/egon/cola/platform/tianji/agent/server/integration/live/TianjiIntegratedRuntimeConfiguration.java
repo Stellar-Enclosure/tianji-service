@@ -275,6 +275,17 @@ public class TianjiIntegratedRuntimeConfiguration {
                 contextMetrics);
     }
 
+    @Bean("tianjiDynamicSecurityPolicyService")
+    TianjiDynamicSecurityPolicyService tianjiDynamicSecurityPolicyService(
+            TianjiIntegratedRuntimeProperties properties,
+            ObjectProvider<ObjectMapper> objectMappers,
+            @Qualifier("tianjiChatStreamWalService") TianjiChatStreamWalService streamWalService) {
+        return new TianjiDynamicSecurityPolicyService(
+                properties.getSecurity(),
+                objectMappers.getIfAvailable(ObjectMapper::new),
+                streamWalService.sharedRedissonClient());
+    }
+
     @Bean("tianjiSiAgentFlowExecutionService")
     TianjiSiAgentFlowExecutionService tianjiSiAgentFlowExecutionService(
             @Qualifier("tianjiSiCatalogHttpClient") TianshuSiCatalogHttpClient tianshuClient,
@@ -294,7 +305,8 @@ public class TianjiIntegratedRuntimeConfiguration {
             @Qualifier("tianjiTurnContextService") TianjiTurnContextService turnContextService,
             @Qualifier("tianjiContextObservabilityMetrics") TianjiContextObservabilityMetrics contextMetrics,
             @Qualifier("tianjiConversationCompactionService") TianjiConversationCompactionService compactionService,
-            @Qualifier("tianjiLiveMemoryService") TianjiLiveMemoryService liveMemoryService) {
+            @Qualifier("tianjiLiveMemoryService") TianjiLiveMemoryService liveMemoryService,
+            @Qualifier("tianjiDynamicSecurityPolicyService") TianjiDynamicSecurityPolicyService dynamicSecurityPolicyService) {
         ChatModel chatModel = yuhengSpringAiChatModel;
         return new TianjiSiAgentFlowExecutionService(
                 tianshuClient,
@@ -314,7 +326,8 @@ public class TianjiIntegratedRuntimeConfiguration {
                 turnContextService,
                 contextMetrics
         ).withCompactionService(compactionService)
-         .withLiveMemoryService(liveMemoryService);
+         .withLiveMemoryService(liveMemoryService)
+         .withDynamicSecurityPolicyService(dynamicSecurityPolicyService);
     }
 
     @Bean("tianjiChatStreamWalService")

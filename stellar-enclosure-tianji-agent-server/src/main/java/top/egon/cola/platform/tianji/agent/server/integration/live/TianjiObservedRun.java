@@ -88,6 +88,12 @@ final class TianjiObservedRun {
         service.emit(node, content == null ? Map.of() : content);
     }
 
+    void intent(String name, String status, @Nullable String errorCode, Map<String, ?> content) {
+        var node = event("INTENT", "POINT", name, status, null, currentToolId());
+        if (errorCode != null) node.put("errorCode", errorCode);
+        service.emit(node, content == null ? Map.of() : content);
+    }
+
     void circuitBreaker(String name, String errorCode, Map<String, ?> content) {
         var node = event("CIRCUIT_BREAKER", "POINT", name, "REJECTED", null, currentToolId());
         if (errorCode != null) node.put("errorCode", errorCode);
