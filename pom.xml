@@ -31,9 +31,8 @@
         <module>stellar-enclosure-tianji-contract</module>
         <module>stellar-enclosure-tianji-client</module>
         <module>stellar-enclosure-tianji-worker-starter</module>
-        <module>stellar-enclosure-tianji-agent-runtime</module>
-        <module>stellar-enclosure-tianji-agent-server</module>
-        <module>stellar-enclosure-tianji-process-server</module>
+        <module>tianji-agent-service</module>
+        <module>tianji-process-service</module>
     </modules>
 
     <dependencies>
@@ -82,11 +81,6 @@
             <dependency>
                 <groupId>top.egon</groupId>
                 <artifactId>stellar-enclosure-tianji-worker-starter</artifactId>
-                <version>${project.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>top.egon</groupId>
-                <artifactId>stellar-enclosure-tianji-agent-runtime</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

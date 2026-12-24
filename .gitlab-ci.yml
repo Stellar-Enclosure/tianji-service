@@ -22,9 +22,9 @@ verify-build-tianji-agent-server:
     - if: '$CI_COMMIT_REF_PROTECTED == "true" && ($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "dev")'
   variables:
     STELLAR_IMAGE: tianji-agent-server
-    STELLAR_MAVEN_MODULES: ":stellar-enclosure-tianji-agent-server"
-    STELLAR_JAR_PATH: stellar-enclosure-tianji-agent-server/target/stellar-enclosure-tianji-agent-server-exec.jar
-    STELLAR_DOCKERFILE: stellar-enclosure-tianji-agent-server/Dockerfile
+    STELLAR_MAVEN_MODULES: ":tianji-agent-service-starter"
+    STELLAR_JAR_PATH: tianji-agent-service/tianji-agent-service-starter/target/tianji-agent-service-starter-0.1.0.jar
+    STELLAR_DOCKERFILE: tianji-agent-service/deploy/container/Dockerfile
     STELLAR_GENERATE_WORKER_PROBE: "false"
 
 build-image-tianji-agent-server:
@@ -34,9 +34,9 @@ build-image-tianji-agent-server:
   needs: [stellar-ci-files, verify-build-tianji-agent-server]
   variables:
     STELLAR_IMAGE: tianji-agent-server
-    STELLAR_MAVEN_MODULES: ":stellar-enclosure-tianji-agent-server"
-    STELLAR_JAR_PATH: stellar-enclosure-tianji-agent-server/target/stellar-enclosure-tianji-agent-server-exec.jar
-    STELLAR_DOCKERFILE: stellar-enclosure-tianji-agent-server/Dockerfile
+    STELLAR_MAVEN_MODULES: ":tianji-agent-service-starter"
+    STELLAR_JAR_PATH: tianji-agent-service/tianji-agent-service-starter/target/tianji-agent-service-starter-0.1.0.jar
+    STELLAR_DOCKERFILE: tianji-agent-service/deploy/container/Dockerfile
     STELLAR_GENERATE_WORKER_PROBE: "false"
 
 verify-build-tianji-process-server:
@@ -45,9 +45,9 @@ verify-build-tianji-process-server:
     - if: '$CI_COMMIT_REF_PROTECTED == "true" && ($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "dev")'
   variables:
     STELLAR_IMAGE: tianji-process-server
-    STELLAR_MAVEN_MODULES: ":stellar-enclosure-tianji-process-server"
-    STELLAR_JAR_PATH: stellar-enclosure-tianji-process-server/target/stellar-enclosure-tianji-process-server-exec.jar
-    STELLAR_DOCKERFILE: stellar-enclosure-tianji-process-server/Dockerfile
+    STELLAR_MAVEN_MODULES: ":tianji-process-service-starter"
+    STELLAR_JAR_PATH: tianji-process-service/tianji-process-service-starter/target/tianji-process-service-starter-0.1.0.jar
+    STELLAR_DOCKERFILE: tianji-process-service/deploy/container/Dockerfile
     STELLAR_GENERATE_WORKER_PROBE: "false"
 
 build-image-tianji-process-server:
@@ -57,7 +57,7 @@ build-image-tianji-process-server:
   needs: [stellar-ci-files, verify-build-tianji-process-server]
   variables:
     STELLAR_IMAGE: tianji-process-server
-    STELLAR_MAVEN_MODULES: ":stellar-enclosure-tianji-process-server"
-    STELLAR_JAR_PATH: stellar-enclosure-tianji-process-server/target/stellar-enclosure-tianji-process-server-exec.jar
-    STELLAR_DOCKERFILE: stellar-enclosure-tianji-process-server/Dockerfile
+    STELLAR_MAVEN_MODULES: ":tianji-process-service-starter"
+    STELLAR_JAR_PATH: tianji-process-service/tianji-process-service-starter/target/tianji-process-service-starter-0.1.0.jar
+    STELLAR_DOCKERFILE: tianji-process-service/deploy/container/Dockerfile
     STELLAR_GENERATE_WORKER_PROBE: "false"

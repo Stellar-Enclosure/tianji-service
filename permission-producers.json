@@ -3,13 +3,13 @@
   "producers": [
     {
       "producerId": "tianji-agent-java",
-      "module": "stellar-enclosure-tianji-agent-server",
-      "artifactFile": "stellar-enclosure-tianji-agent-server-exec.jar"
+      "module": "tianji-agent-service/tianji-agent-service-starter",
+      "artifactFile": "tianji-agent-service-starter-0.1.0.jar"
     },
     {
       "producerId": "tianji-process-java",
-      "module": "stellar-enclosure-tianji-process-server",
-      "artifactFile": "stellar-enclosure-tianji-process-server-exec.jar"
+      "module": "tianji-process-service/tianji-process-service-starter",
+      "artifactFile": "tianji-process-service-starter-0.1.0.jar"
     }
   ]
 }

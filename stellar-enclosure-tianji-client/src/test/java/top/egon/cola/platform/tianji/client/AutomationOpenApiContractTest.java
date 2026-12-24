@@ -24,7 +24,7 @@ class AutomationOpenApiContractTest {
     private static final String PREFIX = "/api/tianji/v2";
     private static final String RESOURCE_ROOT = "META-INF/tianji/openapi/";
     private static final String SOURCE_RESOURCES = "src/main/resources/" + RESOURCE_ROOT;
-    private static final String PROCESS_MODULE = "stellar-enclosure-tianji-process-server";
+    private static final String PROCESS_MODULE = "tianji-process-service/tianji-process-service-starter";
     private static final String CLIENT_MODULE = "stellar-enclosure-tianji-client";
     private static final String AUTOMATION = "automation-v2.json";
     private static final String RECEIPT = "process-start-receipt-v1.json";

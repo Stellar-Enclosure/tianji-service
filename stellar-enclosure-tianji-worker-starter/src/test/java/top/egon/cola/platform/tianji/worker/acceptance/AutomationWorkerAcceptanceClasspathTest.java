@@ -50,6 +50,8 @@ class AutomationWorkerAcceptanceClasspathTest {
         for (String type : List.of("org.flowable.engine.ProcessEngine", "com.google.adk.runner.Runner",
                 "org.springframework.ai.chat.model.ChatModel",
                 "top.egon.cola.platform.tianji.agent.server.TianjiAgentServerApplication",
+                "top.egon.cola.platform.tianji.agent.starter.TianjiAgentApplication",
+                "top.egon.cola.platform.tianji.process.starter.TianjiProcessApplication",
                 "top.egon.cola.platform.tianji.process.server.TianjiProcessServerApplication")) {
             assertThrows(ClassNotFoundException.class, () -> Class.forName(type, false, loader));
         }
