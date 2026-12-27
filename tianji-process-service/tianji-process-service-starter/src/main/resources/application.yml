@@ -167,6 +167,8 @@ stellar:
 
 tianquan:
   auth:
+    audience: ${TIANQUAN_AUTH_AUDIENCE:tianji}
+    allow-legacy-user-audience: ${TIANQUAN_AUTH_ALLOW_LEGACY_USER_AUDIENCE:true}
     data-scope:
       app-code: tianji
       base-url: ${tianji.tianquan.base-url:${TIANQUAN_SERVICE_BASE_URL:http://tianquan-service.ziwei-test.svc.cluster.local:18120}}
